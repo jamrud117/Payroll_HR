@@ -1,0 +1,24 @@
+// Bingkai yang sama untuk semua bagian Pengaturan: daftar bagian di kiri, isinya di kanan
+
+import { $, html } from '../../core/dom.js';
+import { pageHead } from '../../ui/parts.js';
+
+const SECTIONS = [
+  ['perusahaan', 'Perusahaan Dan Lokasi'], ['jam-kerja', 'Jam Kerja'], ['cuti', 'Cuti Dan Izin'], ['libur', 'Hari Libur'],
+  ['penggajian', 'Penggajian'], ['departemen', 'Departemen'], ['riwayat', 'Riwayat Perubahan'], ['cadangan', 'Cadangan Data'],
+];
+
+export const settingsPage = (key, definition) => ({
+  ...definition,
+  view: (data, ctx, parts) => html`
+    ${pageHead('Pengaturan')}
+    <div class="split">
+      <nav class="subnav" aria-label="Bagian Pengaturan">${SECTIONS.map(([k, label]) => html`<a href="#/pengaturan/${k}" ${k === key && html`aria-current="page"`}>${label}</a>`)}</nav>
+      <div>${definition.view(data, ctx, parts)}</div>
+    </div>`,
+  ready(root, data, ctx) {
+    // Di HP daftar bagian digulir ke samping; pastikan bagian yang aktif terlihat
+    $('.subnav [aria-current]', root).scrollIntoView({ inline: 'center', block: 'nearest' });
+    return definition.ready?.(root, data, ctx);
+  },
+});

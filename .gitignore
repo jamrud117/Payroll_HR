@@ -1,0 +1,38 @@
+# Repositori GitHub Pages gratis bersifat publik: semua yang tidak disebut di sini
+# bisa dilihat siapa saja setelah di-push.
+
+# Data karyawan, gaji, dan cadangan yang diunduh dari aplikasi
+*.xlsx
+*.xls
+*.csv
+*.pdf
+*.zip
+*.rar
+*.7z
+*.dump
+*.sql
+!supabase/setup.sql
+
+# Kunci dan kata sandi
+.env
+.env.*
+*.pem
+*.key
+
+# Sisa alat bantu
+node_modules/
+*.log
+supabase/.temp/
+supabase/.branches/
+
+# Sistem dan editor
+.DS_Store
+Thumbs.db
+Desktop.ini
+~$*
+.idea/
+.vscode/
+
+# assets/js/config.js SENGAJA tidak diabaikan. Alamat project dan publishable key di
+# dalamnya memang dibaca browser setiap pengguna, dan tanpa file itu aplikasi tidak
+# bisa tersambung. Yang tidak boleh ada di sana hanya secret key (sb_secret_...).

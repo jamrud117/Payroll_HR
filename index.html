@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PeopleHub</title>
+  <meta name="description" content="Portal karyawan: absensi, cuti dan izin, lembur, dan slip gaji.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#eef1f2">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.supabase.co; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; manifest-src 'self'; base-uri 'none'; form-action 'self'">
+
+  <link rel="icon" href="assets/img/logo.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="assets/img/icon-apple.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preload" href="assets/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+
+  <link rel="stylesheet" href="assets/css/tokens.css">
+  <link rel="stylesheet" href="assets/css/base.css">
+  <link rel="stylesheet" href="assets/css/layout.css">
+  <link rel="stylesheet" href="assets/css/components.css">
+  <link rel="stylesheet" href="assets/css/pages.css">
+  <link rel="stylesheet" href="assets/css/print.css">
+
+  <script src="assets/vendor/supabase-2.121.0.js" defer></script>
+  <script src="assets/js/main.js" type="module"></script>
+
+  <!-- Modul inti dimuat bersamaan supaya aplikasi cepat terbuka. Halaman lain diunduh saat dibuka. -->
+  <link rel="modulepreload" href="assets/js/config.js">
+  <link rel="modulepreload" href="assets/js/core/api.js">
+  <link rel="modulepreload" href="assets/js/core/clock.js">
+  <link rel="modulepreload" href="assets/js/core/date.js">
+  <link rel="modulepreload" href="assets/js/core/dom.js">
+  <link rel="modulepreload" href="assets/js/core/format.js">
+  <link rel="modulepreload" href="assets/js/core/geo.js">
+  <link rel="modulepreload" href="assets/js/core/live.js">
+  <link rel="modulepreload" href="assets/js/core/page.js">
+  <link rel="modulepreload" href="assets/js/core/router.js">
+  <link rel="modulepreload" href="assets/js/core/store.js">
+  <link rel="modulepreload" href="assets/js/domain/status.js">
+  <link rel="modulepreload" href="assets/js/domain/workday.js">
+  <link rel="modulepreload" href="assets/js/pages/gate.js">
+  <link rel="modulepreload" href="assets/js/routes.js">
+  <link rel="modulepreload" href="assets/js/services/attendance.js">
+  <link rel="modulepreload" href="assets/js/services/employees.js">
+  <link rel="modulepreload" href="assets/js/ui/clock-panel.js">
+  <link rel="modulepreload" href="assets/js/ui/dialog.js">
+  <link rel="modulepreload" href="assets/js/ui/form.js">
+  <link rel="modulepreload" href="assets/js/ui/icon.js">
+  <link rel="modulepreload" href="assets/js/ui/parts.js">
+  <link rel="modulepreload" href="assets/js/ui/pick.js">
+  <link rel="modulepreload" href="assets/js/ui/popover.js">
+  <link rel="modulepreload" href="assets/js/ui/rail.js">
+  <link rel="modulepreload" href="assets/js/ui/shell.js">
+  <link rel="modulepreload" href="assets/js/ui/toast.js">
+</head>
+<body>
+  <div id="app">
+    <div class="boot">
+      <img src="assets/img/logo.svg" alt="">
+      <p>Memuat PeopleHub...</p>
+      <p class="boot-help">Belum terbuka juga? Muat ulang halaman dengan Ctrl + F5. Bila Anda membuka file index.html langsung dari komputer, jalankan dulu lewat alamat web. Caranya ada di docs/PANDUAN-SETUP.md.</p>
+    </div>
+  </div>
+  <div class="print-area" id="cetak"></div>
+  <noscript>PeopleHub membutuhkan JavaScript. Nyalakan JavaScript di browser Anda, lalu muat ulang halaman ini.</noscript>
+</body>
+</html>
