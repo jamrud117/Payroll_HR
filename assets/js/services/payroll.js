@@ -32,6 +32,9 @@ function groupBy(rows, key) {
   return groups;
 }
 
+/** Sisa cuti di slip. Yang haknya belum terbit ditulis minus sebanyak hari yang sudah dipinjam. */
+const leaveOnSlip = (balance, date) => (balance ? (balance.eligible_from > date ? 0 - balance.borrowed : balance.remaining) : null);
+
 /** Bahan perhitungan satu periode untuk setiap karyawan yang digaji */
 export async function payrollSource(period) {
   const year = period.period_month.slice(0, 4);
@@ -58,7 +61,7 @@ export async function payrollSource(period) {
       summary: s,
       daysPerWeek: daysPerWeek(period.end_date),
       overtime: overtimeById.get(employee.id) ?? [],
-      leaveRemaining: balanceById.get(employee.id)?.remaining ?? null,
+      leaveRemaining: leaveOnSlip(balanceById.get(employee.id), period.end_date),
       monthsDue: monthsDue(period.period_month, employee.join_date, app.settings.payroll_policy.cutoff_day),
       isLastTaxMonth: period.period_month.slice(5, 7) === '12' || (employee.resign_date != null && employee.resign_date <= period.end_date),
       ytd: { gross: total((x) => x.tax.month_gross), pension: total((x) => x.tax.month_pension), withheld: total((x) => x.deductions.pph21), months: slips.length },

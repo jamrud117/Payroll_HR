@@ -23,6 +23,13 @@ export function eachDay(from, to) {
   return days;
 }
 
+/** Tanggal yang sama n bulan kemudian, atau hari terakhir bulan itu: 31 Agu + 6 bulan = 28 Feb */
+export function shiftMonths(date, n) {
+  const end = monthEnd(addMonths(date, n));
+  const same = end.slice(0, 8) + date.slice(8, 10);
+  return same < end ? same : end;
+}
+
 /** Selisih bulan penuh antara dua tanggal, untuk masa kerja */
 export function fullMonths(from, to) {
   const months = (+to.slice(0, 4) - +from.slice(0, 4)) * 12 + (+to.slice(5, 7) - +from.slice(5, 7));

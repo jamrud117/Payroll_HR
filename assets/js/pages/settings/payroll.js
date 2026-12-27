@@ -13,7 +13,7 @@ export default settingsPage('penggajian', {
     const p = app.settings.payroll_policy;
     const rate = (name, label, help) => field({ name, type: 'number', label, value: p[name], min: 0, max: 100, step: 0.01, suffix: '%', span: 6, required: true, help });
     const count = (name, label, suffix, help) => field({ name, type: 'number', label, value: p[name], min: 1, max: 744, step: 'any', suffix, span: 6, required: true, help });
-    return html`<form data-do="simpan" novalidate>
+    return html`<form data-do="simpan" novalidate><div class="form-cols"><div>
       ${section('Periode', '', html`<div class="grid">${select({ name: 'cutoff_day', label: 'Tutup Buku Absensi', value: p.cutoff_day, options: CUTOFF, span: 6, help: 'Akhir bulan: gaji Januari memakai absensi 1 sampai 31 Januari. Tanggal 25: gaji Januari memakai absensi 26 Desember sampai 25 Januari.' })}</div>`)}
       ${section('Lembur', 'Hari kerja: jam pertama 1,5 kali upah sejam, jam berikutnya 2 kali.', html`<div class="grid">
         ${select({ name: 'overtime_base', label: 'Dasar Upah Sejam', value: p.overtime_base, options: [['basic', 'Gaji Pokok'], ['basic_fixed', 'Gaji Pokok + Tunjangan Jabatan']], span: 6, help: 'UU 27 Tahun 2026 Pasal 116 memakai upah pokok ditambah tunjangan tetap. Pilihan Gaji Pokok mengikuti kebiasaan perusahaan sebelumnya.' })}
@@ -26,10 +26,11 @@ export default settingsPage('penggajian', {
         ${toggle({ name: 'absence_deduction', label: 'Alfa Dan Izin Tidak Dibayar Memotong Gaji', checked: p.absence_deduction })}
         ${toggle({ name: 'premium_void_absent', label: 'Alfa Menggugurkan Premi Kehadiran', checked: p.premium_void_absent })}
         ${toggle({ name: 'premium_void_late', label: 'Telat Menggugurkan Premi Kehadiran', checked: p.premium_void_late })}
-        <div class="grid" style="margin-top:18px">
+        <div class="grid" style="margin-top:1.8rem">
           ${count('daily_divisor', 'Pembagi Upah Sehari', 'hari', 'Potongan alfa sehari = gaji pokok ditambah tunjangan jabatan, dibagi angka ini. Umumnya 21 untuk 5 hari kerja dan 25 untuk 6 hari kerja.')}<div class="c-6"></div>
           ${select({ name: 'late_deduction', label: 'Potongan Telat', value: p.late_deduction, options: [['none', 'Tidak Ada'], ['per_minute', 'Per Menit'], ['per_event', 'Per Kejadian']], span: 6, change: 'telat' })}
           <div class="c-6" data-late>${money({ name: 'late_deduction_amount', label: 'Besar Potongan', value: p.late_deduction_amount })}</div></div>`)}
+      </div><div>
       ${section('BPJS', 'Dihitung dari gaji pokok dan tunjangan jabatan.', html`<div class="grid">
         ${rate('bpjs_health_rate', 'Kesehatan, Karyawan')}${rate('bpjs_health_company', 'Kesehatan, Perusahaan')}
         ${money({ name: 'bpjs_health_cap', label: 'Batas Upah BPJS Kesehatan', value: p.bpjs_health_cap, span: 6 })}<div class="c-6"></div>
@@ -38,6 +39,7 @@ export default settingsPage('penggajian', {
         ${money({ name: 'bpjs_jp_cap', label: 'Batas Upah Jaminan Pensiun', value: p.bpjs_jp_cap, span: 6, help: 'Berubah setiap bulan Maret. Cek pengumuman BPJS Ketenagakerjaan, lalu perbarui angka ini.' })}<div class="c-6"></div>
         ${rate('bpjs_jkk_company', 'JKK, Perusahaan', 'Mengikuti tingkat risiko perusahaan: 0,24 / 0,54 / 0,89 / 1,27 / 1,74 persen. Samakan dengan yang tertera di tagihan BPJS Ketenagakerjaan perusahaan.')}${rate('bpjs_jkm_company', 'JKM, Perusahaan')}</div>`)}
       ${section('PPh Pasal 21', '', html`<div class="grid">${select({ name: 'tax_method', label: 'Cara Hitung', value: p.tax_method, options: [['ter', 'Otomatis (TER Dan Tahunan)'], ['manual', 'Diisi Manual']], span: 6, help: 'Otomatis: Januari sampai November memakai tarif efektif rata-rata, Desember atau bulan terakhir bekerja dihitung ulang setahun dengan tarif Pasal 17. Hasilnya tetap bisa diubah di slip.' })}</div>`)}
+      </div></div>
       <div class="form-foot"><button class="btn">Simpan Perubahan</button></div></form>`;
   },
 

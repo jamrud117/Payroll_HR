@@ -7,6 +7,9 @@ import { buildDays, describeDay, groupDays, halfDay } from '../assets/js/domain/
 import { overtimeValue, summarizeOvertime } from '../assets/js/domain/overtime.js';
 import { finalTax, monthlyTax, progressiveTax, ptkpAmount } from '../assets/js/domain/tax.js';
 import { calculatePayslip, calculateThr, monthsDue, periodRange } from '../assets/js/domain/payroll.js';
+import { shiftMonths } from '../assets/js/core/date.js';
+import { html, withLinks } from '../assets/js/core/dom.js';
+import { HOLIDAY_RULE, holidayRule } from '../assets/js/domain/status.js';
 
 // Jadwal bawaan: Senin-Kamis pulang 17.00, Jumat istirahat 11.45 dan pulang 17.15
 const NORMAL = { work_start: '08:00:00', lunch_start: '12:00:00', lunch_end: '13:00:00', work_end: '17:00:00' };
@@ -192,4 +195,23 @@ test('THR penuh dan prorata', () => {
 test('rentang periode gaji', () => {
   assert.deepEqual(periodRange('2027-02', 0), { start: '2027-02-01', end: '2027-02-28' });
   assert.deepEqual(periodRange('2027-01', 25), { start: '2026-12-26', end: '2027-01-25' });
+});
+
+test('hak cuti mulai di tanggal yang sama, atau di akhir bulan yang lebih pendek', () => {
+  assert.equal(shiftMonths('2026-07-01', 12), '2027-07-01');
+  assert.equal(shiftMonths('2026-08-31', 6), '2027-02-28');
+  assert.equal(shiftMonths('2027-08-31', 6), '2028-02-29');
+  assert.equal(shiftMonths('2026-12-14', 0), '2026-12-14');
+});
+
+test('aturan cuti bersama terbaca kembali dari data yang disimpan', () => {
+  for (const [key, rule] of Object.entries(HOLIDAY_RULE)) assert.equal(holidayRule(rule), key);
+});
+
+test('tulisan pengguna: alamat web jadi tautan, kode HTML tetap jadi teks', () => {
+  const show = (text) => String(html`${withLinks(text)}`);
+  assert.match(show('Lihat https://ddi.co.id/a?b=1.'), /^Lihat <a href="https:\/\/ddi\.co\.id\/a\?b=1"[^>]*>https:\/\/ddi\.co\.id\/a\?b=1<\/a>\.$/);
+  assert.equal(show('<img src=x onerror=alert(1)>'), '&lt;img src=x onerror=alert(1)&gt;');
+  assert.equal(show('javascript:alert(1)'), 'javascript:alert(1)');
+  assert.doesNotMatch(show('https://a.id/"onclick="x'), /onclick="x"/);
 });

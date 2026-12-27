@@ -12,7 +12,7 @@ Ikuti urutannya dari atas. Bagian setelah Langkah 5 hanya dibaca saat dibutuhkan
 
 `assets/js/config.js` di paket ini sudah menunjuk ke project Supabase **PeopleHub**, jadi biasanya langkah ini tidak perlu diulang.
 
-Jalankan `supabase/setup.sql` bila aplikasi menampilkan "Database belum sesuai versi aplikasi", bila kode setup hilang, atau bila memasang di project lain:
+Jalankan `supabase/setup.sql` bila layar aplikasi memberi tanda silang pada **Versi Database Sesuai**, bila kode setup hilang, atau bila memasang di project lain:
 
 1. Buka project PeopleHub di [supabase.com/dashboard](https://supabase.com/dashboard), lalu pilih **SQL Editor**.
 2. Tempel seluruh isi `supabase/setup.sql`, lalu klik **Run**.
@@ -38,7 +38,7 @@ Buat repositori publik kosong bernama `peoplehub` di GitHub, lalu jalankan di da
 ```bash
 git init -b main
 git add .
-git commit -m "PeopleHub 1.0.0"
+git commit -m "PeopleHub 1.1.0"
 git remote add origin https://github.com/NAMA-AKUN/peoplehub.git
 git push -u origin main
 ```
@@ -67,10 +67,11 @@ Tambahkan minimal satu HR lagi. Kalau HR yang satu lupa password, yang lain bisa
 
 1. **Pengaturan, Perusahaan Dan Lokasi.** Nama, alamat, dan titik kantor. Pembatasan jarak absen mati sampai Anda menyalakannya.
 2. **Pengaturan, Jam Kerja.** Sudah terisi Senin sampai Kamis 08.00 - 17.00 dengan istirahat 12.00 - 13.00, dan Jumat 08.00 - 17.15 dengan istirahat 11.45 - 13.00. Tombol **Jadwal Puasa** membuat jam khusus untuk satu rentang tanggal.
-3. **Pengaturan, Hari Libur.** Berisi libur nasional dan cuti bersama 2026 dan 2027. Hapus cuti bersama yang di perusahaan Anda tetap masuk.
-4. **Pengaturan, Penggajian.** Cocokkan rumus lembur, aturan potongan, tarif JKK, dan batas upah BPJS dengan aturan perusahaan.
-5. **Karyawan.** Tambahkan satu per satu, atau buka **Lainnya**, **Impor Dari Excel**.
-6. **Kode aktivasi.** Buka **Lainnya**, **Buat Kode Aktivasi**, lalu bagikan ke tiap karyawan. Kode berlaku 14 hari.
+3. **Pengaturan, Hari Libur Dan Cuti Bersama.** Berisi libur nasional dan cuti bersama 2026 dan 2027. Untuk tiap cuti bersama, pilih **Libur**, **Libur, Potong Cuti**, atau **Tetap Masuk**. Awalnya semua **Libur**.
+4. **Pengaturan, Cuti Dan Izin.** Jatah cuti, masa kerja sebelum hak cuti mulai, dan batas pinjam cuti. Isi batasnya 0 bila perusahaan tidak mengizinkan pinjam cuti.
+5. **Pengaturan, Penggajian.** Cocokkan rumus lembur, aturan potongan, tarif JKK, dan batas upah BPJS dengan aturan perusahaan.
+6. **Karyawan.** Tambahkan satu per satu, atau buka **Lainnya**, **Impor Dari Excel**. Isi **Jatah Cuti Setahun** dengan jatah penuhnya, juga untuk karyawan baru: aplikasi menahannya sampai masa kerjanya cukup.
+7. **Kode aktivasi.** Buka **Lainnya**, **Buat Kode Aktivasi**, lalu bagikan ke tiap karyawan. Kode berlaku 14 hari.
 
 Penjelasan tiap menu ada di dalam aplikasi, di menu **Panduan**.
 
@@ -81,6 +82,7 @@ Lakukan dengan dua atau tiga orang dulu:
 - [ ] Absen masuk dan pulang dari HP. Jamnya sesuai jam sebenarnya.
 - [ ] Kirim pengajuan cuti, izin, dan sakit dengan lampiran, lalu setujui dari akun atasan atau HR.
 - [ ] Kirim koreksi absen dan lembur, lalu setujui.
+- [ ] Tulis satu informasi berisi foto dari akun karyawan, setujui dari akun HR, lalu beri komentar.
 - [ ] Hitung satu periode gaji dan **bandingkan dengan hitungan gaji yang selama ini dipakai**, komponen demi komponen.
 - [ ] Buka slip dari akun karyawan setelah periode ditutup, lalu cetak.
 - [ ] Unduh **Pengaturan, Cadangan Data**.
@@ -89,9 +91,11 @@ Mulailah penggajian dari bulan Januari. PPh 21 Desember dihitung setahun penuh, 
 
 ## Memperbarui Aplikasi
 
-1. Ganti file di folder `peoplehub` dengan versi baru. Pertahankan isi `assets/js/config.js` Anda.
-2. Bila `supabase/setup.sql` ikut berubah, jalankan dulu di SQL Editor.
+1. Bila `supabase/setup.sql` berubah, jalankan dulu yang baru di SQL Editor. Data yang ada tetap utuh, dan aplikasi versi lama masih bisa dipakai sampai langkah 3 selesai.
+2. Ganti seluruh isi folder `peoplehub` dengan versi baru, kecuali folder `.git`. Hapus file lama yang tidak ada lagi di versi baru, dan pertahankan isi `assets/js/config.js` Anda.
 3. Commit dan push. GitHub Pages memperbarui situsnya sendiri.
+
+Versi 1.1.0 memakai database versi 2, jadi langkah 1 wajib bila sebelumnya memakai 1.0.0.
 
 Browser menyimpan file lama sampai sekitar 10 menit. Kalau tampilan terasa aneh sesaat setelah pembaruan, muat ulang dengan Ctrl + F5. Sebaiknya perbarui di luar jam masuk dan pulang.
 
@@ -101,7 +105,7 @@ Browser menyimpan file lama sampai sekitar 10 menit. Kalau tampilan terasa aneh 
 | --- | --- |
 | Halaman 404 dari GitHub | Tunggu beberapa menit, lalu periksa **Settings, Pages**. Folder yang dipilih harus `/ (root)`, dan `index.html` harus berada di tingkat teratas repositori. |
 | "Aplikasi Belum Tersambung" | Ikuti tanda silang di layar itu. Penyebab tersering di paket gratis: project Supabase berhenti karena lama tidak dipakai. Buka dasbornya, lalu klik **Resume project**. |
-| "Database belum sesuai versi aplikasi" | Jalankan ulang `supabase/setup.sql`. |
+| Tanda silang pada **Versi Database Sesuai**, atau pesan "Database belum sesuai versi aplikasi" | Jalankan `supabase/setup.sql` yang ada di paket aplikasi ini. |
 | "Kodenya tidak cocok atau sudah dipakai" | Untuk karyawan, buat kode aktivasi baru. Untuk HR pertama, jalankan `select app.new_setup_code();` di SQL Editor. |
 | "Alamat email ditolak" | Pakai email dengan domain yang benar-benar ada. |
 | "Terlalu banyak yang masuk atau mencoba dari jaringan ini" | Supabase membatasi permintaan per alamat IP, dan satu WiFi kantor dihitung satu alamat. Tunggu beberapa menit. Untuk aktivasi serentak, bagi per departemen atau naikkan batasnya di **Authentication, Rate Limits**. |
@@ -111,6 +115,7 @@ Browser menyimpan file lama sampai sekitar 10 menit. Kalau tampilan terasa aneh 
 ## Batas Paket Gratis Supabase
 
 - Database 500 MB per organisasi. Itu cukup untuk bertahun-tahun data absensi dan slip.
+- Lampiran, foto, dan PDF 1 GB per organisasi. Foto besar diperkecil sendiri sebelum diunggah, dan menghapus tulisan di Informasi ikut menghapus filenya.
 - 200 perangkat yang membuka aplikasi bersamaan mendapat pembaruan langsung. Selebihnya tetap bisa memakai aplikasi, tetapi perlu memuat ulang untuk melihat perubahan.
 - Project yang sepi selama sekitar 7 hari bisa dihentikan sementara oleh Supabase.
 - **Tidak ada cadangan yang bisa diunduh dari Supabase.** Unduh **Pengaturan, Cadangan Data** setiap selesai tutup gaji, lalu simpan di tempat yang aman dan bukan di repositori ini.

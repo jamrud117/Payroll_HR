@@ -17,32 +17,53 @@ async function shrink(file) {
   return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.84));
 }
 
+/** Alasan sebuah file tidak bisa dipakai, atau teks kosong bila bisa */
+export function fileProblem(file) {
+  if (!ACCEPT.split(',').includes(file.type)) return 'Jenis file tidak didukung. Pakai foto (JPG, PNG, WebP) atau PDF.';
+  return file.size > MAX_BYTES ? 'Ukuran file terlalu besar. Maksimal 5 MB.' : '';
+}
+
 /** Simpan file ke folder karyawan, kembalikan alamatnya di penyimpanan */
 export async function upload(folder, file) {
-  let body = file;
-  if (file.type.startsWith('image/') && file.size > 400 * 1024) {
-    body = await shrink(file).catch(() => null) ?? file;
-  }
-  if (!ACCEPT.split(',').includes(body.type)) throw new AppError('Jenis file tidak didukung. Pakai foto (JPG, PNG, WebP) atau PDF.');
-  if (body.size > MAX_BYTES) throw new AppError('Ukuran file terlalu besar. Maksimal 5 MB.');
+  const body = file.type.startsWith('image/') && file.size > 400 * 1024 ? await shrink(file).catch(() => null) ?? file : file;
+  const problem = fileProblem(body);
+  if (problem) throw new AppError(problem);
   const extension = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'application/pdf': 'pdf' }[body.type];
   const path = `${folder}/${crypto.randomUUID()}.${extension}`;
   await run(db.storage.from(BUCKET).upload(path, body, { contentType: body.type }));
   return { path, size: body.size };
 }
 
-/** Buka file privat di tab baru lewat tautan sementara */
+// Tautan ke file privat berlaku satu jam, jadi disimpan supaya foto yang sama tidak diminta berulang
+const LIFETIME = 3600;
+const links = new Map();
+
+/** Tautan yang masih berlaku, atau teks kosong bila belum pernah diminta */
+export const knownUrl = (path) => (links.get(path)?.until > Date.now() ? links.get(path).url : '');
+
+/** Siapkan tautan untuk banyak file sekaligus */
+export async function prepareUrls(paths) {
+  const missing = paths.filter((path) => !knownUrl(path));
+  if (!missing.length) return;
+  const until = Date.now() + (LIFETIME - 300) * 1000;
+  const rows = await run(db.storage.from(BUCKET).createSignedUrls(missing, LIFETIME));
+  for (const { path, signedUrl: url } of rows) if (url) links.set(path, { url, until });
+}
+
+/** Buka file privat di tab baru */
 export async function openFile(path) {
   const tab = window.open('', '_blank'); // dibuka sebelum menunggu server, supaya tidak dianggap pop-up iklan
   if (tab) tab.opener = null;
   try {
-    const { signedUrl } = await run(db.storage.from(BUCKET).createSignedUrl(path, 300));
-    if (tab) tab.location = signedUrl;
-    else location.assign(signedUrl);
+    await prepareUrls([path]);
+    const url = knownUrl(path);
+    if (!url) throw new AppError('File ini sudah tidak ada.');
+    if (tab) tab.location = url;
+    else location.assign(url);
   } catch (error) {
     tab?.close();
     throw error;
   }
 }
 
-export const removeFile = (path) => run(db.storage.from(BUCKET).remove([path]));
+export const removeFiles = (paths) => run(db.storage.from(BUCKET).remove(paths));

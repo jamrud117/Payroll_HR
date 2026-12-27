@@ -2,7 +2,7 @@ import { html } from '../../core/dom.js';
 import { dateShort, dateTime, monthLong, number } from '../../core/format.js';
 import { app } from '../../core/store.js';
 import { DEDUCTIONS, INCOME } from '../../domain/payroll.js';
-import { EMPLOYMENT, HOLIDAY_KIND, PERIOD_STATUS, ROLE, STATUS } from '../../domain/status.js';
+import { EMPLOYMENT, HOLIDAY_KIND, PERIOD_STATUS, POST_CATEGORY, POST_STATUS, ROLE, STATUS } from '../../domain/status.js';
 import { listDepartments } from '../../services/employees.js';
 import { auditPage } from '../../services/settings.js';
 import { optionList } from '../../ui/form.js';
@@ -12,7 +12,7 @@ import { settingsPage } from './layout.js';
 
 const ENTITY = {
   employees: 'Data Kerja', employee_details: 'Data Pribadi', employee_salaries: 'Gaji Tetap', attendance: 'Absensi', payslips: 'Slip Gaji', payroll_periods: 'Periode Gaji',
-  leave_quotas: 'Saldo Cuti', leave_types: 'Jenis Cuti', holidays: 'Hari Libur', work_schedules: 'Jadwal Kerja', work_hours: 'Jam Kerja', company_settings: 'Pengaturan',
+  leave_quotas: 'Saldo Cuti', leave_types: 'Jenis Cuti', holidays: 'Hari Libur', posts: 'Informasi', work_schedules: 'Jadwal Kerja', work_hours: 'Jam Kerja', company_settings: 'Pengaturan',
 };
 const ACTION = { insert: ['Ditambah', 'hadir'], update: ['Diubah', 'izin'], delete: ['Dihapus', 'alfa'] };
 
@@ -26,15 +26,17 @@ const LABEL = {
   period_month: 'Bulan', start_date: 'Mulai', end_date: 'Selesai', pay_date: 'Tanggal Gajian', year: 'Tahun', quota: 'Hak Cuti', adjustment: 'Penyesuaian', note: 'Catatan', name: 'Nama', holiday_date: 'Tanggal', kind: 'Jenis',
   description: 'Penjelasan', attendance_status: 'Dicatat Sebagai', max_days: 'Paling Lama', count_calendar_days: 'Hari Kalender', uses_quota: 'Potong Saldo Cuti', deduct_salary: 'Potong Gaji', voids_premium: 'Premi Hangus', attachment_required: 'Wajib Lampiran', employee_can_request: 'Bisa Diajukan Karyawan', is_active: 'Aktif',
   company_name: 'Nama Perusahaan', company_address: 'Alamat', timezone: 'Zona Waktu', work_start: 'Jam Masuk', work_end: 'Jam Pulang', lunch_start: 'Istirahat Mulai', lunch_end: 'Istirahat Selesai', water_breaks: 'Water Break', water_break_minutes: 'Lama Water Break', late_tolerance_minutes: 'Toleransi Telat',
-  geofence_enabled: 'Wajib Lokasi', office_lat: 'Garis Lintang', office_lng: 'Garis Bujur', geofence_radius_m: 'Jarak Paling Jauh', annual_leave_quota: 'Jatah Cuti Bawaan', leave_min_service_months: 'Masa Kerja Minimal Cuti', manager_can_approve: 'Atasan Boleh Menyetujui', auto_mark_absent: 'Alfa Otomatis',
+  geofence_enabled: 'Wajib Lokasi', office_lat: 'Garis Lintang', office_lng: 'Garis Bujur', geofence_radius_m: 'Jarak Paling Jauh', annual_leave_quota: 'Jatah Cuti Bawaan', leave_min_service_months: 'Masa Kerja Minimal Cuti', leave_advance_max: 'Batas Pinjam Cuti', is_off: 'Kantor Libur', manager_can_approve: 'Atasan Boleh Menyetujui', auto_mark_absent: 'Alfa Otomatis',
   cutoff_day: 'Tutup Buku', overtime_base: 'Dasar Upah Sejam', overtime_divisor: 'Pembagi Upah Sejam', overtime_holiday: 'Lembur Hari Libur', overtime_meal_amount: 'Uang Makan Lembur', overtime_meal_hours: 'Kelipatan Jam Uang Makan', premium_void_absent: 'Alfa Menggugurkan Premi', premium_void_late: 'Telat Menggugurkan Premi',
   absence_deduction: 'Alfa Memotong Gaji', daily_divisor: 'Pembagi Upah Sehari', late_deduction: 'Potongan Telat', late_deduction_amount: 'Besar Potongan Telat', bpjs_health_rate: 'BPJS Kesehatan Karyawan (%)', bpjs_health_company: 'BPJS Kesehatan Perusahaan (%)', bpjs_health_cap: 'Batas Upah BPJS Kesehatan',
   bpjs_jht_rate: 'JHT Karyawan (%)', bpjs_jht_company: 'JHT Perusahaan (%)', bpjs_jp_rate: 'JP Karyawan (%)', bpjs_jp_company: 'JP Perusahaan (%)', bpjs_jp_cap: 'Batas Upah JP', bpjs_jkk_company: 'JKK (%)', bpjs_jkm_company: 'JKM (%)', tax_method: 'Cara Hitung PPh 21',
+  title: 'Judul', category: 'Kategori', pinned: 'Disematkan', comments_open: 'Boleh Dikomentari', decision_note: 'Catatan HR',
   ...Object.fromEntries([...INCOME, ...DEDUCTIONS].map((c) => [c.key, c.label])),
 };
 const WORDS = {
   role: ROLE, employment_type: EMPLOYMENT, kind: HOLIDAY_KIND, attendance_status: Object.fromEntries(Object.entries(STATUS).map(([k, s]) => [k, s.label])),
-  status: { ...Object.fromEntries(Object.entries(STATUS).map(([k, s]) => [k, s.label])), ...Object.fromEntries(Object.entries(PERIOD_STATUS).map(([k, s]) => [k, s.label])), active: 'Aktif', inactive: 'Nonaktif' },
+  status: { ...Object.fromEntries(Object.entries(STATUS).map(([k, s]) => [k, s.label])), ...Object.fromEntries(Object.entries(PERIOD_STATUS).map(([k, s]) => [k, s.label])), ...Object.fromEntries(Object.entries(POST_STATUS).map(([k, s]) => [k, s.label])), active: 'Aktif', inactive: 'Nonaktif' },
+  category: POST_CATEGORY,
   overtime_base: { basic: 'Gaji Pokok', basic_fixed: 'Gaji Pokok + Tunjangan Jabatan' }, overtime_holiday: { flat: 'Semua Jam 2 Kali', tiered: 'Berjenjang' }, late_deduction: { none: 'Tidak Ada', per_minute: 'Per Menit', per_event: 'Per Kejadian' }, tax_method: { ter: 'Otomatis', manual: 'Manual' },
 };
 // Kolom teknis yang tidak perlu dibaca HR
@@ -50,10 +52,10 @@ export default settingsPage('riwayat', {
 
   view: ({ rows, more, page, departments }, { query }) => html`
     <div class="section-head"><h2>Riwayat Perubahan</h2></div>
-    <p class="muted" style="margin-bottom:16px">Mencatat siapa mengubah apa. Riwayat ini tidak bisa diubah atau dihapus dari aplikasi.</p>
+    <p class="muted" style="margin-bottom:1.6rem">Mencatat siapa mengubah apa. Riwayat ini tidak bisa diubah atau dihapus dari aplikasi.</p>
     <div class="filters"><div class="input-wrap">${icon('search')}<input class="input input-sm" type="search" value="${query.cari}" placeholder="Cari Nama Lalu Enter" aria-label="Cari Nama" data-change="cari"></div>
       <select class="input input-sm" aria-label="Bagian" data-change="bagian">${optionList([['', 'Semua Bagian'], ...Object.entries(ENTITY)], query.bagian)}</select></div>
-    ${rows.length ? html`<div class="list">${rows.map((r) => entry(r, departments))}</div>
+    ${rows.length ? html`<div class="table-wrap"><table class="table table-cards table-top"><thead><tr><th>Waktu</th><th>Data</th><th>Perubahan</th><th>Oleh</th><th>Tindakan</th></tr></thead><tbody>${rows.map((r) => entry(r, departments))}</tbody></table></div>
       ${(more || page > 1) && html`<div class="pager"><span>Halaman ${page}</span><div><button class="btn btn-quiet btn-sm" data-do="halaman" data-value="${page - 1}" ${page === 1 && 'disabled'}>Lebih Baru</button><button class="btn btn-quiet btn-sm" data-do="halaman" data-value="${page + 1}" ${!more && 'disabled'}>Lebih Lama</button></div></div>`}`
       : empty('Belum Ada Perubahan', 'Perubahan data karyawan, gaji, absensi manual, dan pengaturan akan tercatat di sini.', { name: 'history' })}`,
 
@@ -70,10 +72,10 @@ function entry(r, departments) {
   const brief = r.action === 'delete' || (r.action === 'insert' && r.entity === 'employees');
   const changes = brief ? [] : Object.entries(r.changes).flatMap(([key, [before, after]]) => expand(key, before, after)).filter(([key, , after]) => !SKIP.has(key) && (r.action === 'update' || (after != null && after !== '' && after !== false)));
   const show = (key, value) => text(key, value, departments);
-  return html`<div class="row" style="align-items:flex-start"><span class="row-main">
-    <b>${ENTITY[r.entity] ?? r.entity}${r.label && `: ${r.label.replace(/\d{4}-\d\d-\d\d/g, (d) => (r.entity === 'payroll_periods' ? monthLong(d) : dateShort(d)))}`}</b>
-    ${changes.map(([key, before, after]) => html`<small>${LABEL[key] ?? key}: ${r.action === 'update' ? html`${show(key, before)} menjadi <b style="display:inline;color:var(--ink)">${show(key, after)}</b>` : show(key, after)}</small>`)}
-    <small style="margin-top:4px">${r.actor_name}, ${dateTime(r.created_at)}</small></span>${pill(word, tone)}</div>`;
+  const label = r.label.replace(/\d{4}-\d\d-\d\d/g, (d) => (r.entity === 'payroll_periods' ? monthLong(d) : dateShort(d)));
+  return html`<tr><td class="nowrap muted wide">${dateTime(r.created_at)}</td><td class="lead"><b>${ENTITY[r.entity] ?? r.entity}</b><small>${label}</small></td>
+    <td class="wide changes">${changes.map(([key, before, after]) => html`<small>${LABEL[key] ?? key}: ${r.action === 'update' ? html`${show(key, before)} menjadi <b>${show(key, after)}</b>` : show(key, after)}</small>`)}</td>
+    <td class="wide">${r.actor_name}</td><td class="up">${pill(word, tone)}</td></tr>`;
 }
 
 /** Kebijakan payroll dan perubahan slip disimpan sebagai objek; urai supaya hanya bagian yang berubah yang tampil */

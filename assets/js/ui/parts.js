@@ -33,6 +33,21 @@ export const pageHead = (title, { note, actions, back } = {}) => html`<header cl
   ${actions && html`<div class="page-actions">${actions}</div>`}
 </header>`;
 
+/**
+ * Halaman dua bidang: kertas kerja dan panel pendamping.
+ * kind 'form' membatasi lebar isian; 'late' untuk tabel lebar, panelnya baru ke kanan di layar yang lebih lebar.
+ */
+export const board = (main, side, kind) => html`<div class="board ${kind && `is-${kind}`}"><div class="board-main">${main}</div><aside class="board-side" aria-label="Panel Pendamping"><div class="panels">${side}</div></aside></div>`;
+
+export const panel = (title, content, link) => html`<section class="panel"><div class="panel-head"><h2>${title}</h2>${link && html`<a class="link" href="${link[0]}">${link[1]}</a>`}</div>${content}</section>`;
+
+/** Penggaris berkotak. parts = [[kelas, jumlah], ...]; satu kotak mewakili satu hari atau satu orang. */
+export function gauge(parts, total, label) {
+  const filled = parts.reduce((sum, [, n]) => sum + n, 0);
+  const n = Math.max(1, total, filled);
+  return html`<div class="gauge ${n > 45 && 'is-solid'}" style="--n:${n}" role="img" aria-label="${label}">${parts.map(([tone, count]) => count > 0 && html`<i class="${tone}" style="--d:${count}"></i>`)}</div>`;
+}
+
 export const stat = (label, value, { unit, dot } = {}) => html`<div class="stat"><dt>${dot && html`<i class="dot ${dot}"></i>`}${label}</dt><dd>${value}${unit && html` <small>${unit}</small>`}</dd></div>`;
 
 export const pairs = (items) => html`<dl class="pairs">${items.map(([k, v]) => html`<div><dt>${k}</dt><dd>${v || '-'}</dd></div>`)}</dl>`;

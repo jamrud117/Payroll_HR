@@ -18,15 +18,26 @@ export function openPop(anchor, content, { type = 'menu', align = 'end' } = {}) 
   const box = element(html`<div class="pop pop-${type}">${content}</div>`);
   // Di dalam <dialog>, pop-up harus ikut di dialognya supaya tidak tertutup.
   (anchor.closest('dialog') ?? document.body).append(box);
+  anchor.setAttribute('aria-expanded', 'true');
+  open = { anchor, box, align };
+  place();
+  return box;
+}
+
+/** Letakkan pop-up di dekat tombolnya. Tombol yang sudah tidak terlihat ikut menutup pop-upnya. */
+function place() {
+  if (!open) return;
+  const { anchor, box, align } = open;
   const a = anchor.getBoundingClientRect();
+  if (!anchor.isConnected || a.bottom < 0 || a.top > innerHeight) {
+    closePop();
+    return;
+  }
   const { offsetWidth: w, offsetHeight: h } = box;
   const x = align === 'end' ? a.right - w : a.left - 12;
   const below = a.bottom + 6 + h <= innerHeight || a.top < h + 12;
   box.style.left = `${Math.max(10, Math.min(x, innerWidth - w - 10))}px`;
   box.style.top = `${below ? a.bottom + 6 : a.top - h - 6}px`;
-  anchor.setAttribute('aria-expanded', 'true');
-  open = { anchor, box };
-  return box;
 }
 
 document.addEventListener('click', (event) => {
@@ -56,8 +67,8 @@ document.addEventListener('keydown', (event) => {
   }
 }, true);
 
-addEventListener('resize', closePop);
 addEventListener('hashchange', closePop);
+addEventListener('resize', place);
 document.addEventListener('scroll', (event) => {
-  if (open && !open.box.contains(event.target)) closePop();
+  if (open && !open.box.contains(event.target)) place();
 }, true);

@@ -14,17 +14,18 @@ import { openPop } from './popover.js';
 import { miniRail, moveNeedle } from './rail.js';
 
 const allowed = (item) => !item.roles || item.roles.includes(app.me.role);
-const badge = (key) => (key === 'persetujuan' ? app.pending : 0);
+/** Jumlah yang perlu dilihat: pengajuan dan tulisan yang menunggu keputusan, serta informasi yang belum dibaca */
+export const badge = (key) => ({ persetujuan: app.pending, informasi: app.pendingPosts + app.unreadPosts }[key] ?? 0);
 
 function navLink(item) {
   return html`<a class="nav-link" href="#/${item.key}" data-nav="${item.key}">${icon(item.icon)}<span>${item.label}</span><span class="count" data-badge="${item.key}" hidden></span></a>`;
 }
 
 function tabItems() {
-  const keys = isApprover() ? ['beranda', 'persetujuan', 'kehadiran', 'pengajuan'] : ['beranda', 'absensi', 'pengajuan', 'slip'];
+  const keys = isApprover() ? ['beranda', 'persetujuan', 'kehadiran', 'informasi'] : ['beranda', 'absensi', 'pengajuan', 'informasi'];
   return [...keys.map((key) => NAV.find((n) => n.key === key)), { key: 'menu', label: 'Menu', icon: 'menu' }];
 }
-const SHORT = { absensi: 'Absensi', persetujuan: 'Setujui', slip: 'Slip Gaji' };
+const SHORT = { absensi: 'Absensi', persetujuan: 'Setujui' };
 
 export function renderShell(host, { onSignOut }) {
   const groups = [undefined, 'kelola', 'bantuan'].map((group) => NAV.filter((n) => n.group === group && allowed(n))).filter((g) => g.length);
@@ -42,7 +43,7 @@ export function renderShell(host, { onSignOut }) {
           <button class="icon-btn" data-bell aria-expanded="false">${icon('bell')}<span class="sr-only">Notifikasi</span><span class="count" data-unread hidden></span></button>
           <button class="me-btn" data-me aria-expanded="false">${avatar(app.me.full_name)}<span class="sr-only">Menu Akun</span><span class="me-text" data-me-text></span></button>
         </header>
-        <div data-outlet></div>
+        <div class="outlet" data-outlet></div>
       </div>
       <nav class="tabbar" aria-label="Menu Bawah">${tabItems().map((item) => html`<a href="#/${item.key}" data-nav="${item.key}">${icon(item.icon)}${SHORT[item.key] ?? item.label}<span class="count" data-badge="${item.key}" hidden></span></a>`)}</nav>
     </div>`);

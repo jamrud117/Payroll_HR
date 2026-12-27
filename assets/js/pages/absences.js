@@ -2,11 +2,12 @@ import { $, html } from '../core/dom.js';
 import { thisMonth, today } from '../core/clock.js';
 import { addDays, monthEnd, monthStart } from '../core/date.js';
 import { dayMonth } from '../core/format.js';
+import { app } from '../core/store.js';
 import { markAbsent, missingAttendance } from '../services/attendance.js';
 import { listEmployees } from '../services/employees.js';
 import { checkedValues } from '../ui/form.js';
 import { confirmDialog } from '../ui/dialog.js';
-import { empty, notice, pageHead, person } from '../ui/parts.js';
+import { board, empty, notice, pageHead, panel, person } from '../ui/parts.js';
 import { pick } from '../ui/pick.js';
 import { toast } from '../ui/toast.js';
 
@@ -22,18 +23,20 @@ export default {
   },
 
   view({ from, to, rows }) {
-    return html`
-      ${pageHead('Tandai Alfa', { back: ['#/kehadiran', 'Kehadiran'], note: 'Hari kerja yang tidak punya absen maupun pengajuan. Tanggal dengan pengajuan yang masih menunggu tidak ikut ditampilkan.' })}
+    return board(html`
+      ${pageHead('Tandai Alfa', { back: ['#/kehadiran', 'Kehadiran'], note: 'Hari kerja yang tidak punya absen maupun pengajuan.' })}
       <div class="filters">
         ${pick('date', from, html`<input class="input input-sm" type="date" value="${from}" max="${to}" data-change="rentang" name="dari" aria-label="Dari Tanggal">`)}<span class="muted">sampai</span>
         ${pick('date', to, html`<input class="input input-sm" type="date" value="${to}" max="${addDays(today(), -1)}" data-change="rentang" name="sampai" aria-label="Sampai Tanggal">`)}
       </div>
       ${rows.length ? html`
-        <div style="margin-bottom:16px">${notice('Hapus centang karyawan yang absennya memang belum lengkap, misalnya yang baru mulai memakai aplikasi. Alfa memotong gaji sesuai pengaturan payroll.', { tone: 'warn', name: 'warn' })}</div>
         <form data-do="tandai" data-change="hitung"><div class="list">${rows.map((r) => html`<label class="row check" style="align-items:center"><input type="checkbox" name="orang" value="${r.id}" data-days="${r.dates.length}" checked style="margin:0">
           <span class="row-main">${person(r, { note: r.dates.map(dayMonth).join('; ') })}</span><b class="nowrap">${r.dates.length} hari</b></label>`)}</div>
           <div class="form-foot"><span class="grow muted" data-total></span><button class="btn">Tandai Alfa</button></div></form>`
-        : empty('Semua Hari Kerja Sudah Ada Catatannya', 'Tidak ada yang perlu ditandai pada rentang tanggal ini.', { name: 'check-circle' })}`;
+        : empty('Semua Hari Kerja Sudah Ada Catatannya', 'Tidak ada yang perlu ditandai pada rentang tanggal ini.', { name: 'check-circle' })}`, html`
+      ${panel('Periksa Dulu', html`${notice('Hapus centang karyawan yang absennya memang belum lengkap, misalnya yang baru mulai memakai aplikasi.', { tone: 'warn', name: 'warn' })}
+        <ul class="tips" style="margin-top:1.4rem"><li>Alfa memotong gaji dan menggugurkan premi kehadiran sesuai aturan penggajian.</li><li>Tanggal dengan pengajuan yang masih menunggu tidak ikut ditampilkan.</li><li>Yang salah tandai bisa diubah lagi lewat <a class="link" href="#/kehadiran/catat">Catat Kehadiran</a>.</li></ul>`)}
+      ${panel('Penandaan Otomatis', html`<p>${app.settings.auto_mark_absent ? 'Menyala. Setiap malam, karyawan yang akunnya aktif dan tidak punya catatan pada hari kerja itu ditandai alfa.' : 'Mati. Alfa hanya tercatat bila Anda menandainya di sini.'} <a class="link" href="#/pengaturan/jam-kerja">Atur Di Jam Kerja</a></p>`)}`, 'form');
   },
 
   ready: (root) => count(root),

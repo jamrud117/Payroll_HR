@@ -11,7 +11,7 @@ import { toastError } from '../ui/toast.js';
 
 const memory = new Map();
 
-const SKELETON = html`<div class="skeleton" aria-busy="true" aria-label="Memuat"><i style="width:38%;height:30px"></i><i style="width:62%"></i><i style="height:120px;margin-top:14px"></i><i></i><i style="width:86%"></i><i style="width:72%"></i></div>`;
+const SKELETON = html`<div class="skeleton" aria-busy="true" aria-label="Memuat"><i style="width:38%;height:3rem"></i><i style="width:62%"></i><i style="height:12rem;margin-top:1.4rem"></i><i></i><i style="width:86%"></i><i style="width:72%"></i></div>`;
 
 export function mountPage(definition, root, ctx) {
   let alive = true;

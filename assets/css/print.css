@@ -1,38 +1,39 @@
 /* Slip gaji: tampilan layar dan cetak A4 */
-.payslip { max-width: 760px; font-size: 13.5px; }
-.payslip header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; padding-bottom: 14px; border-bottom: 2px solid var(--ink); }
-.payslip header h2 { font-size: 18px; }
+.payslip { max-width: 76rem; font-size: 1.35rem; }
+.payslip header { display: flex; justify-content: space-between; align-items: flex-start; gap: 2rem; padding-bottom: 1.4rem; border-bottom: 2px solid var(--ink); }
+.payslip header h2 { font-size: 1.8rem; }
 .payslip header p { color: var(--ink-3); }
 .payslip .ps-title { text-align: right; }
-.payslip .ps-who { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 36px; padding: 14px 0 18px; }
-.payslip .ps-who div { display: flex; gap: 10px; }
-.payslip .ps-who dt { width: 118px; flex: none; color: var(--ink-3); }
-.payslip .ps-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; align-items: start; }
+.payslip .ps-who { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem 3.6rem; padding: 1.4rem 0 1.8rem; }
+.payslip .ps-who div { display: flex; gap: 1rem; }
+.payslip .ps-who dt { width: 11.8rem; flex: none; color: var(--ink-3); }
+.payslip .ps-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 3.6rem; align-items: start; }
 .payslip table { width: 100%; border-collapse: collapse; }
-.payslip th { padding: 7px 0; text-align: left; font-weight: 640; border-bottom: 1px solid var(--ink); }
+.payslip th { padding: .7rem 0; text-align: left; font-weight: 640; border-bottom: 1px solid var(--ink); }
 .payslip th:last-child { text-align: right; font-weight: 400; color: var(--ink-3); }
-.payslip td { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.payslip td { padding: .5rem 0; border-bottom: 1px solid var(--line); }
 .payslip td:last-child { text-align: right; white-space: nowrap; }
-.payslip .total td { border-bottom: 0; border-top: 1px solid var(--ink); font-weight: 660; padding-top: 7px; }
-.payslip .ps-net { display: flex; justify-content: space-between; align-items: baseline; margin: 18px 0; padding: 12px 14px; background: var(--steel); border-radius: var(--r-2); }
-.payslip .ps-net b { font-size: 20px; }
-.payslip .ps-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(116px, 1fr)); gap: 9px 16px; padding: 4px 0 14px; }
-.payslip .ps-days dt { font-size: 12.5px; color: var(--ink-3); }
+.payslip .total td { border-bottom: 0; border-top: 1px solid var(--ink); font-weight: 660; padding-top: .7rem; }
+.payslip .ps-net { display: flex; justify-content: space-between; align-items: baseline; margin: 1.8rem 0; padding: 1.2rem 1.4rem; background: var(--steel); border-radius: var(--r-2); }
+.payslip .ps-net b { font-size: 2rem; }
+.payslip .ps-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(11.6rem, 1fr)); gap: .9rem 1.6rem; padding: .4rem 0 1.4rem; }
+.payslip .ps-days dt { font-size: 1.25rem; color: var(--ink-3); }
 .payslip .ps-days dd { font-weight: 600; }
-.payslip footer { color: var(--ink-3); font-size: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.payslip footer { color: var(--ink-3); font-size: 1.2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
 .print-area { display: none; }
 
 @media (max-width: 640px) {
   .payslip .ps-who, .payslip .ps-cols { grid-template-columns: minmax(0, 1fr); }
-  .payslip .ps-cols > table + table { margin-top: 20px; }
+  .payslip .ps-cols > table + table { margin-top: 2rem; }
 }
 
 @media print {
   @page { size: A4; margin: 14mm 15mm; }
-  body { background: #fff; font-size: 11.5px; }
+  html { font-size: 62.5%; }
+  body { background: #fff; font-size: 1.15rem; }
   body > *:not(.print-area) { display: none !important; }
   .print-area { display: block; }
-  .print-area .payslip { max-width: none; font-size: 11.5px; break-after: page; }
+  .print-area .payslip { max-width: none; font-size: 1.15rem; break-after: page; }
   .print-area .payslip:last-child { break-after: auto; }
   .payslip .ps-who, .payslip .ps-cols { grid-template-columns: 1fr 1fr; }
   .payslip .ps-cols > table + table { margin-top: 0; }

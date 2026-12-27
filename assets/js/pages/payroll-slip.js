@@ -6,7 +6,7 @@ import { DEDUCTIONS, INCOME } from '../domain/payroll.js';
 import { calculateRow, getPeriod, listSlips, payrollSource, saveSlip } from '../services/payroll.js';
 import { parseMoney, textarea } from '../ui/form.js';
 import { help, icon } from '../ui/icon.js';
-import { empty, pageHead, pairs } from '../ui/parts.js';
+import { board, empty, pageHead, panel } from '../ui/parts.js';
 import { payslipView, printPayslips } from '../ui/payslip.js';
 import { toast } from '../ui/toast.js';
 
@@ -29,14 +29,15 @@ export default {
     if (!slip) return empty('Slip Tidak Ditemukan', 'Mungkin periodenya sudah dihapus atau dihitung ulang.', { name: 'slip', action: html`<a class="btn btn-quiet" href="#/penggajian">Ke Penggajian</a>` });
     const e = slip.employee;
     const step = (target, name, label) => html`<a class="icon-btn" ${target ? html`href="#/penggajian/${period.id}/${target.id}"` : html`aria-disabled="true" style="opacity:.35;pointer-events:none"`} aria-label="${label}">${icon(name)}</a>`;
-    return html`
+    return board(html`
       ${pageHead(e.full_name, {
         back: [`#/penggajian/${period.id}`, `Gaji ${monthLong(period.period_month)}`],
         note: [e.employee_no, e.position, e.department].filter(Boolean).join(', '),
-        actions: html`<div class="stepper">${step(previous, 'left', 'Karyawan Sebelumnya')}<span class="muted" style="padding:0 6px;font-size:13.5px">${position}</span>${step(next, 'right', 'Karyawan Berikutnya')}</div><button class="btn btn-quiet" data-do="cetak">${icon('print')}Cetak Slip</button>`,
+        actions: html`<div class="stepper">${step(previous, 'left', 'Karyawan Sebelumnya')}<span class="muted" style="padding:0 .6rem;font-size:1.35rem">${position}</span>${step(next, 'right', 'Karyawan Berikutnya')}</div><button class="btn btn-quiet" data-do="cetak">${icon('print')}Cetak Slip</button>`,
       })}
-      ${person ? editor(calculateRow(person, overrides).result, overrides) : payslipView(slip, period)}
-      ${person && html`<section class="section"><h2 style="margin-bottom:14px">Dasar Perhitungan</h2><div data-basis></div></section>`}`;
+      ${person ? editor(calculateRow(person, overrides).result, overrides) : payslipView(slip, period)}`, html`
+      ${person ? html`<div data-basis></div>` : panel('Status Periode', html`<p>${monthLong(period.period_month)} sudah ${period.status === 'paid' ? 'dibayar' : 'ditutup'}, jadi slip ini tidak bisa diubah. Untuk memperbaikinya, buka kembali periodenya lewat menu Lainnya.</p>`, [`#/penggajian/${period.id}`, 'Buka Periode'])}
+      ${!person && panel('Ditanggung Perusahaan', employerCost(slip))}`, 'form');
   },
 
   ready(root, data) {
@@ -75,14 +76,23 @@ function preview({ person, overrides }) {
 }
 
 const editor = (result, overrides) => html`<form data-do="simpan" novalidate>
-  <div class="slip-grid">${GROUPS.map(([group, title, components]) => html`<section><h2 style="margin-bottom:10px">${title}</h2><div class="lines">
+  <div class="slip-grid">${GROUPS.map(([group, title, components]) => html`<section><h2 style="margin-bottom:1rem">${title}</h2><div class="lines">
     ${components.map((c) => html`<div class="line" data-line="${group}.${c.key}"><label for="${group}-${c.key}">${c.label}${c.note && html`<small>${c.note}</small>`}</label>
       <button type="button" class="icon-btn reset" data-do="kembalikan" data-key="${group}.${c.key}" aria-label="Kembalikan ${c.label} Ke Hitungan Sistem" title="Kembalikan ke hitungan sistem" hidden>${icon('reset', 'icon-sm')}</button>
       <input class="input input-sm input-money" id="${group}-${c.key}" name="${group}.${c.key}" inputmode="${c.signed ? 'text' : 'numeric'}" data-money ${c.signed && 'data-signed'} value="${number(result[group][c.key])}" data-input="ubah" autocomplete="off"></div>`)}
     <div class="line line-total"><span>Total ${title}</span><span data-total="${group}"></span></div></div></section>`)}</div>
-  <div style="margin-top:24px;max-width:660px">${textarea({ name: 'note', label: 'Catatan Di Slip', optional: true, value: overrides.note, maxlength: 300, placeholder: 'Contoh: bonus target Desember', input: 'catatan' })}</div>
+  <div style="margin-top:2.4rem;max-width:66rem">${textarea({ name: 'note', label: 'Catatan Di Slip', optional: true, value: overrides.note, maxlength: 300, placeholder: 'Contoh: bonus target Desember', input: 'catatan' })}</div>
   <div class="form-foot"><div class="net grow" style="margin:0"><span>Gaji Bersih</span><b data-net></b></div><button class="btn">Simpan Slip</button></div>
 </form>`;
+
+const EMPLOYER = { health: 'BPJS Kesehatan', jht: 'JHT', jp: 'Jaminan Pensiun', jkk: 'JKK', jkm: 'JKM' };
+
+/** Iuran yang dibayar perusahaan, tidak tampil di slip karyawan */
+function employerCost({ employer, gross }) {
+  const total = Object.values(employer).reduce((a, b) => a + b, 0);
+  const line = (label, value) => html`<div class="row"><span class="row-main">${label}</span><b>${rupiah(value)}</b></div>`;
+  return html`<div class="list">${Object.entries(EMPLOYER).map(([key, label]) => line(label, employer[key]))}${line('Jumlah Iuran', total)}${line('Biaya Karyawan Bulan Ini', +gross + total)}</div>`;
+}
 
 /** Hitung ulang dan perbarui angka di layar tanpa menggambar ulang form yang sedang diketik */
 function refresh(root, data, typing) {
@@ -107,20 +117,13 @@ function refresh(root, data, typing) {
 
 function basis({ employee, summary: s, overtime, ytd }, result) {
   const t = result.tax;
-  const o = result.overtime;
-  const records = overtime.map((r) => `${dayMonth(r.work_date)}, ${decimal(r.hours)} jam${r.day_type === 'holiday' ? ' (libur)' : ''}`);
-  return html`${pairs([
-    ['Hari Kerja', `${s.workdays} dari ${s.period_workdays} hari`],
-    ['Hadir', `${s.hadir + s.setengah_hari} hari`],
-    ['Izin, Sakit, Cuti', `${s.izin + s.sakit + s.cuti + s.cuti_khusus + s.cuti_pengganti} hari`],
-    ['Alfa', `${s.alfa} hari`],
-    ['Telat', `${s.late_count} kali, ${s.late_minutes} menit`],
-    ['Upah Sejam', rupiah(o.hourly)],
-    ['Lembur', records.join('; ')],
-    ['Status PTKP', employee.details.ptkp_status],
-  ])}
-  <p style="margin-top:18px;max-width:80ch">${taxText(t, ytd)} ${t.method !== 'manual' && help('Penghasilan bruto pajak = seluruh pendapatan kena pajak, dikurangi potongan alfa dan telat, ditambah BPJS Kesehatan, JKK, dan JKM yang dibayar perusahaan.')}</p>
-  ${result.notes && html`<p style="margin-top:8px">${result.notes}.</p>`}`;
+  const line = (label, value) => html`<div class="row"><span class="row-main">${label}</span><b class="nowrap">${value}</b></div>`;
+  return html`
+    ${panel('Kehadiran', html`<div class="list">${line('Hari Kerja', `${s.workdays} dari ${s.period_workdays} hari`)}${line('Hadir', `${s.hadir + s.setengah_hari} hari`)}${line('Izin, Sakit, Cuti', `${s.izin + s.sakit + s.cuti + s.cuti_khusus + s.cuti_pengganti} hari`)}
+      ${line('Alfa', `${s.alfa} hari`)}${line('Telat', `${s.late_count} kali, ${s.late_minutes} mnt`)}</div>`)}
+    ${panel('Lembur', html`<div class="list">${line('Upah Sejam', rupiah(result.overtime.hourly))}${overtime.map((r) => line(`${dayMonth(r.work_date)}${r.day_type === 'holiday' ? ', hari libur' : ''}`, `${decimal(r.hours)} jam`))}</div>${!overtime.length && html`<p style="margin-top:.9rem">Tidak ada lembur yang dibayar di periode ini.</p>`}`)}
+    ${panel('Pajak', html`<p>Status PTKP <b>${employee.details.ptkp_status}</b>.</p><p>${taxText(t, ytd)} ${t.method !== 'manual' && help('Penghasilan bruto pajak = seluruh pendapatan kena pajak, dikurangi potongan alfa dan telat, ditambah BPJS Kesehatan, JKK, dan JKM yang dibayar perusahaan.')}</p>`)}
+    ${result.notes && panel('Catatan Sistem', html`<p>${result.notes}.</p>`)}`;
 }
 
 function taxText(t, ytd) {

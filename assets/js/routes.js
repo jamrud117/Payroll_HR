@@ -5,6 +5,10 @@ const APPROVER = ['admin', 'manager'];
 
 export const ROUTES = [
   { path: '/beranda', title: 'Beranda', nav: 'beranda', page: () => import('./pages/home.js') },
+  { path: '/informasi', title: 'Informasi', nav: 'informasi', page: () => import('./pages/posts.js') },
+  { path: '/informasi/baru', title: 'Tulis Informasi', nav: 'informasi', page: () => import('./pages/post-form.js') },
+  { path: '/informasi/:id', title: 'Informasi', nav: 'informasi', page: () => import('./pages/post.js') },
+  { path: '/informasi/:id/ubah', title: 'Ubah Informasi', nav: 'informasi', page: () => import('./pages/post-form.js') },
   { path: '/absensi', title: 'Absensi Saya', nav: 'absensi', page: () => import('./pages/my-attendance.js') },
   { path: '/pengajuan', title: 'Pengajuan', nav: 'pengajuan', page: () => import('./pages/requests.js') },
   { path: '/pengajuan/baru', title: 'Buat Pengajuan', nav: 'pengajuan', page: () => import('./pages/request-types.js') },
@@ -48,6 +52,7 @@ export const ROUTES = [
 /** Menu samping. Urutannya mengikuti seberapa sering dipakai. */
 export const NAV = [
   { key: 'beranda', label: 'Beranda', icon: 'home' },
+  { key: 'informasi', label: 'Informasi', icon: 'news' },
   { key: 'absensi', label: 'Absensi Saya', icon: 'attendance' },
   { key: 'pengajuan', label: 'Pengajuan', icon: 'request' },
   { key: 'slip', label: 'Slip Gaji', icon: 'slip' },

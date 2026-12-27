@@ -6,7 +6,7 @@ import { downloadTemplate, EMPLOYEE_COLUMNS } from '../services/exports.js';
 import { importEmployees, listEmployees } from '../services/employees.js';
 import { fromSerial, readCsv, readXlsx } from '../services/xlsx.js';
 import { icon } from '../ui/icon.js';
-import { notice, pageHead, pill } from '../ui/parts.js';
+import { board, notice, pageHead, pairs, panel, pill } from '../ui/parts.js';
 import { toast } from '../ui/toast.js';
 
 const clean = (text) => String(text ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -74,25 +74,30 @@ function interpret(raw, known) {
   return rows;
 }
 
+const RULES = { date: 'Tanggal, misalnya 01/06/2024', money: 'Rupiah per bulan', number: 'Angka' };
+const ruleOf = (c) => (c.required ? 'Wajib' : c.options ? Object.values(c.options).join(', ') : c.key === 'ptkp_status' ? `${PTKP[0]} sampai ${PTKP.at(-1)}` : RULES[c.type] ?? 'Teks');
+
 export default {
   async load() {
     const employees = await listEmployees({ activeOnly: false });
     return { known: new Set(employees.map((e) => e.employee_no.toLowerCase())) };
   },
 
-  view: (data, ctx, parts) => html`
+  view: (data, ctx, parts) => board(html`
     ${pageHead('Impor Karyawan', { back: ['#/karyawan', 'Karyawan'], note: 'Isi templat Excel, unggah, periksa, lalu simpan. Semua baris tersimpan sekaligus atau tidak sama sekali.', actions: html`<button class="btn btn-quiet" data-do="templat">${icon('download')}Unduh Templat</button>` })}
-    <label class="upload" style="padding:20px">${icon('upload')}<span><b>Pilih File Excel Atau CSV</b><small class="muted">Berkas .xlsx dari templat, atau hasil Unduh Data Karyawan.</small></span><input type="file" accept=".xlsx,.csv" data-change="baca"></label>
-    <div style="margin-top:22px">${parts.preview}</div>`,
+    <label class="upload is-big">${icon('upload')}<span><b>Pilih File Excel Atau CSV, Atau Seret Ke Sini</b><small class="muted">Berkas .xlsx dari templat, atau hasil Unduh Data Karyawan.</small></span><input type="file" accept=".xlsx,.csv" data-change="baca"></label>
+    <div style="margin-top:2.2rem">${parts.preview}</div>`, html`
+    ${panel('Caranya', html`<ol class="tips is-steps"><li>Tekan <b>Unduh Templat</b>, lalu isi satu baris untuk satu karyawan.</li><li>Unggah filenya di sini. Baris yang salah ditandai sebelum disimpan.</li><li>Tekan <b>Simpan</b>, lalu buat kode aktivasi dari menu Karyawan.</li></ol>`)}
+    ${panel('Yang Wajib Diisi', html`<p>${EMPLOYEE_COLUMNS.filter((c) => c.required).map((c) => c.header).join(', ')}. Kolom lain boleh menyusul.</p><p>ID yang sudah ada diperbarui, dan kolom yang dikosongkan tetap memakai data lama. ${data.known.size} ID sudah terdaftar.</p>`)}`, 'late'),
 
   parts: {
     preview({ rows, filename }) {
-      if (!rows) return '';
+      if (!rows) return html`<div class="section-head"><h2>Kolom Di Templat</h2></div>${pairs(EMPLOYEE_COLUMNS.map((c) => [c.header, ruleOf(c)]))}`;
       const bad = rows.filter((r) => r.errors.length);
       return html`
         ${bad.length ? notice(html`<b>${bad.length} dari ${rows.length} baris perlu diperbaiki.</b> Betulkan di Excel, lalu unggah lagi.`, { tone: 'bad', name: 'alert' })
           : notice(html`<b>${rows.length} baris siap disimpan</b> dari ${filename}: ${rows.filter((r) => !r.exists).length} karyawan baru, ${rows.filter((r) => r.exists).length} diperbarui.`, { tone: 'good', name: 'check-circle' })}
-        <div class="table-wrap" style="margin-top:16px"><table class="table table-tight"><thead><tr><th class="num">Baris</th><th>ID</th><th>Nama</th><th>Departemen</th><th>Email</th><th>Masuk</th><th class="num">Gaji Pokok</th><th>Hasil</th></tr></thead>
+        <div class="table-wrap" style="margin-top:1.6rem"><table class="table table-tight"><thead><tr><th class="num">Baris</th><th>ID</th><th>Nama</th><th>Departemen</th><th>Email</th><th>Masuk</th><th class="num">Gaji Pokok</th><th>Hasil</th></tr></thead>
           <tbody>${[...bad, ...rows.filter((r) => !r.errors.length)].slice(0, 200).map(({ data: d, errors, exists }) => html`<tr><td class="num">${d.row}</td><td class="nowrap">${d.employee_no}</td><td>${d.full_name}</td><td>${d.department}</td><td>${d.email}</td><td class="nowrap">${dateShort(d.join_date)}</td><td class="num">${d.salary.basic_salary != null && rupiah(d.salary.basic_salary)}</td><td>${errors.length ? html`<span class="error">${errors.join('; ')}</span>` : exists ? pill('Diperbarui', 'izin') : pill('Baru', 'hadir')}</td></tr>`)}</tbody></table></div>
         ${!bad.length && html`<div class="form-foot"><button class="btn" data-do="simpan">Simpan ${rows.length} Karyawan</button></div>`}`;
     },

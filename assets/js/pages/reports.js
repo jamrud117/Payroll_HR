@@ -24,8 +24,8 @@ export default {
     return html`
       ${pageHead('Laporan', { note: 'Semua laporan diunduh sebagai Excel untuk bulan yang dipilih.' })}
       <div class="filters">${monthStepper(month)}</div>
-      <section class="section" style="margin-top:22px"><div class="section-head"><h2>Per Departemen</h2></div>${departments(attendance.people, overtime.rows)}</section>
-      <div class="columns">
+      <section class="section" style="margin-top:2.2rem"><div class="section-head"><h2>Per Departemen</h2></div>${departments(attendance.people, overtime.rows)}</section>
+      <div class="columns is-even">
         <section class="section"><div class="section-head"><h2>Penggajian</h2></div><div class="list">
           ${row('payroll', 'Payroll', period ? 'Rincian pendapatan dan potongan setiap karyawan' : noPeriod, 'payroll', !period)}
           ${row('bank', 'Daftar Transfer Bank', 'Nomor rekening dan jumlah yang ditransfer', 'transfer', !period)}
@@ -34,7 +34,7 @@ export default {
         <section class="section"><div class="section-head"><h2>Kehadiran Dan Karyawan</h2></div><div class="list">
           ${row('attendance', 'Rekap Absensi', 'Status setiap tanggal dan totalnya', 'absensi', !attendance.people.length)}
           ${row('overtime', 'Lembur', `${overtime.rows.length} pengajuan pada bulan ini`, 'lembur', !overtime.rows.length)}
-          ${row('palm', 'Saldo Cuti', `Jatah, terpakai, dan sisa tahun ${year}`, 'cuti')}
+          ${row('palm', 'Saldo Cuti', `Jatah, terpakai, dipinjam, dan sisa tahun ${year}`, 'cuti')}
           ${row('people', 'Data Karyawan', 'Data kerja, pribadi, dan gaji. Bisa diimpor lagi setelah diubah', 'karyawan')}</div></section>
       </div>`;
   },
@@ -64,8 +64,8 @@ function departments(people, overtime) {
   const names = [...new Set(people.map(nameOf))].sort((a, b) => a.localeCompare(b));
   const approved = overtime.filter((r) => r.status === 'approved');
   const rows = names.map((name) => summarize(name, people.filter((p) => nameOf(p) === name), approved.filter((r) => nameOf(r) === name)));
-  const cells = (r) => html`<td class="num">${r.people}</td><td class="num">${r.rate == null ? '-' : `${decimal(r.rate)}%`}</td><td class="num">${r.late}</td><td class="num">${r.away}</td><td class="num">${r.absent}</td><td class="num">${r.missing}</td><td class="num">${decimal(r.hours)}</td><td class="num">${rupiah(r.value)}</td>`;
-  return html`<div class="table-wrap"><table class="table"><thead><tr><th>Departemen</th><th class="num">Karyawan</th><th class="num"><span style="display:inline-flex;gap:6px;align-items:center">Kehadiran ${help('Hari hadir, setengah hari, dinas, dan training dibagi seluruh hari kerja yang sudah ada catatannya.')}</span></th><th class="num">Telat</th><th class="num">Izin, Sakit, Cuti</th><th class="num">Alfa</th><th class="num">Tanpa Catatan</th><th class="num">Jam Lembur</th><th class="num">Nilai Lembur</th></tr></thead>
+  const cells = (r) => html`<td class="num">${r.people}</td><td class="num">${r.rate == null ? '-' : `${decimal(r.rate)}%`}</td><td class="num">${r.late}</td><td class="num">${r.away}</td><td class="num">${r.absent}</td><td class="num medium-only">${r.missing}</td><td class="num">${decimal(r.hours)}</td><td class="num">${rupiah(r.value)}</td>`;
+  return html`<div class="table-wrap"><table class="table"><thead><tr><th>Departemen</th><th class="num">Karyawan</th><th class="num"><span style="display:inline-flex;gap:.6rem;align-items:center">Kehadiran ${help('Hari hadir, setengah hari, dinas, dan training dibagi seluruh hari kerja yang sudah ada catatannya.')}</span></th><th class="num">Telat</th><th class="num">Izin, Sakit, Cuti</th><th class="num">Alfa</th><th class="num medium-only">Tanpa Catatan</th><th class="num">Jam Lembur</th><th class="num">Nilai Lembur</th></tr></thead>
     <tbody>${rows.map((r) => html`<tr><td>${r.name}</td>${cells(r)}</tr>`)}</tbody><tfoot><tr><td>Total</td>${cells(summarize('', people, approved))}</tr></tfoot></table></div>`;
 }
 

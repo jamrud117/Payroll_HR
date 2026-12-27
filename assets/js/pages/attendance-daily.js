@@ -1,6 +1,6 @@
 import { html } from '../core/dom.js';
 import { today } from '../core/clock.js';
-import { dateLong, timeOf } from '../core/format.js';
+import { dateLong, duration, timeOf } from '../core/format.js';
 import { app, holidayOn, isAdmin, isWorkday } from '../core/store.js';
 import { HAS_CLOCK, STATUS } from '../domain/status.js';
 import { attendanceOn, deleteAttendance } from '../services/attendance.js';
@@ -21,7 +21,7 @@ const GROUPS = [
   ['telat', 'Telat', (r) => r?.late_minutes > 0],
   ['pergi', 'Izin, Sakit, Cuti', (r) => r && !HAS_CLOCK.has(r.status) && r.status !== 'alfa'],
   ['alfa', 'Alfa', (r) => r?.status === 'alfa'],
-  ['kosong', 'Tanpa Catatan', (r) => !r],
+  ['kosong', '', (r) => !r], // namanya menurut harinya: Belum Absen, Tanpa Catatan, atau Libur
 ];
 
 export default {
@@ -42,7 +42,7 @@ export default {
       ${attendanceTabs('harian')}
       <div class="filters">${dateStepper(date)}${searchBox({ value: state.q, placeholder: 'Cari Karyawan', input: 'cari' })}
         ${departments.length > 1 && html`<select class="input input-sm" aria-label="Departemen" data-change="departemen">${optionList([['', 'Semua Departemen'], ...departments], state.dept)}</select>`}</div>
-      ${off && html`<div style="margin-bottom:14px">${notice(holidayOn(date) ? `${dateLong(date)} libur: ${holidayOn(date).name}.` : `${dateLong(date)} bukan hari kerja.`, { name: 'calendar' })}</div>`}
+      ${off && html`<div style="margin-bottom:1.4rem">${notice(holidayOn(date) ? `${dateLong(date)} libur: ${holidayOn(date).name}.` : `${dateLong(date)} bukan hari kerja.`, { name: 'calendar' })}</div>`}
       ${parts.list}`;
   },
 
@@ -53,15 +53,16 @@ export default {
       const group = GROUPS.find(([key]) => key === state.group) ?? GROUPS[0];
       const { rows, bar } = paginate(found.filter((p) => group[2](p.record)), state.page, 40);
       const live = date === today();
+      const blank = !isWorkday(date) ? 'Libur' : live ? 'Belum Absen' : 'Tanpa Catatan';
       return html`
-        <div class="chips" style="margin-bottom:14px">${GROUPS.map(([key, label, test]) => html`<button type="button" class="chip" data-do="kelompok" data-value="${key}" aria-pressed="${key === group[0]}">${label} <span class="n">${found.filter((p) => test(p.record)).length}</span></button>`)}</div>
-        ${rows.length ? html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Karyawan</th><th>Departemen</th><th style="width:26%">Jam Di Tempat</th><th>Masuk</th><th>Pulang</th><th>Status</th>${isAdmin() && html`<th><span class="sr-only">Tindakan</span></th>`}</tr></thead>
+        <div class="chips" style="margin-bottom:1.4rem">${GROUPS.map(([key, label, test]) => html`<button type="button" class="chip" data-do="kelompok" data-value="${key}" aria-pressed="${key === group[0]}">${key === 'kosong' ? blank : label} <span class="n">${found.filter((p) => test(p.record)).length}</span></button>`)}</div>
+        ${rows.length ? html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Karyawan</th><th>Departemen</th><th class="roomy-only">Jabatan</th><th style="width:26%">Jam Di Tempat</th><th>Masuk</th><th>Pulang</th><th class="roomy-only">Jam Kerja</th><th>Status</th>${isAdmin() && html`<th><span class="sr-only">Tindakan</span></th>`}</tr></thead>
           <tbody>${rows.map((p) => {
             const r = p.record;
-            return html`<tr ${isAdmin() && html`data-href="#/kehadiran/catat?tanggal=${date}&karyawan=${p.id}"`}><td>${person(p, { href: isAdmin() && `#/karyawan/${p.id}` })}</td><td class="desktop-only">${p.department || '-'}</td>
+            return html`<tr ${isAdmin() && html`data-href="#/kehadiran/catat?tanggal=${date}&karyawan=${p.id}"`}><td>${person(p, { href: isAdmin() && `#/karyawan/${p.id}` })}</td><td class="desktop-only">${p.department || '-'}</td><td class="roomy-only">${p.position || '-'}</td>
               <td class="wide">${r?.clock_in ? miniRail(r, { live: live && !r.clock_out }) : r?.notes && html`<span class="muted">${r.notes}</span>`}</td>
-              <td data-label="Masuk">${r?.clock_in && timeOf(r.clock_in)}${r?.clock_in_distance != null && html`<small>${r.clock_in_distance} m dari kantor</small>`}</td><td data-label="Pulang">${r?.clock_in && timeOf(r.clock_out)}</td>
-              <td class="up">${r ? attendancePill(r, app.leaveTypes) : pill(live ? 'Belum Absen' : 'Tanpa Catatan')}</td>
+              <td data-label="Masuk">${r?.clock_in && timeOf(r.clock_in)}${r?.clock_in_distance != null && html`<small>${r.clock_in_distance} m dari kantor</small>`}</td><td data-label="Pulang">${r?.clock_in && timeOf(r.clock_out)}</td><td class="roomy-only nowrap">${r?.work_minutes > 0 && duration(r.work_minutes)}</td>
+              <td class="up">${r ? attendancePill(r, app.leaveTypes) : pill(blank)}</td>
               ${isAdmin() && html`<td class="actions desktop-only"><button class="icon-btn" data-do="menu" data-id="${p.id}" aria-label="Tindakan Untuk ${p.full_name}" style="display:inline-grid">${icon('more')}</button></td>`}</tr>`;
           })}</tbody></table></div>${bar}` : empty('Tidak Ada Yang Cocok', 'Ubah penyaring atau kata pencarian.', { name: 'search' })}`;
     },

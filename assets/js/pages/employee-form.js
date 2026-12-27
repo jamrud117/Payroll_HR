@@ -26,7 +26,7 @@ export default {
     const f = (name, label, extra = {}) => field({ name, label, value: d[name], span: 6, ...extra });
     return html`
       ${pageHead(e ? `Ubah ${e.full_name}` : 'Tambah Karyawan', { back: e ? [`#/karyawan/${e.id}`, e.full_name] : ['#/karyawan', 'Karyawan'] })}
-      <form data-do="simpan" novalidate>
+      <form data-do="simpan" novalidate><div class="form-cols"><div>
         ${section('Data Kerja', 'Dilihat oleh karyawan, atasannya, dan HR.', html`<div class="grid">
           ${field({ name: 'employee_no', label: 'ID Karyawan', required: true, value: e?.employee_no, span: 4 })}
           ${field({ name: 'full_name', label: 'Nama Lengkap', required: true, value: e?.full_name, span: 8 })}
@@ -37,12 +37,13 @@ export default {
           ${select({ name: 'employment_type', label: 'Status Kerja', value: e?.employment_type ?? 'tetap', options: Object.entries(EMPLOYMENT), span: 6, change: 'sesuaikan' })}
           ${field({ name: 'join_date', type: 'date', label: 'Tanggal Masuk', required: true, value: e?.join_date ?? today(), span: 6 })}
           <div class="c-6" data-contract>${field({ name: 'contract_end_date', type: 'date', label: 'Akhir Kontrak', value: e?.contract_end_date })}</div>
-          ${field({ name: 'leave_quota', type: 'number', label: 'Jatah Cuti Setahun', value: e?.leave_quota ?? app.settings.annual_leave_quota, min: 0, max: 60, suffix: 'hari', span: 6 })}
+          ${field({ name: 'leave_quota', type: 'number', label: 'Jatah Cuti Setahun', value: e?.leave_quota ?? app.settings.annual_leave_quota, min: 0, max: 60, suffix: 'hari', span: 6, help: `Isi jatah penuhnya, juga untuk karyawan baru. Aplikasi menahannya sampai masa kerja ${app.settings.leave_min_service_months} bulan. Sebelum itu karyawan hanya bisa mengajukan Pinjam Cuti.` })}
           ${select({ name: 'role', label: 'Peran Di Aplikasi', value: e?.role ?? 'employee', options: Object.entries(ROLE).reverse(), span: 6, help: 'Karyawan: absen, mengajukan, dan melihat slipnya sendiri. Atasan: ditambah melihat kehadiran dan menyetujui pengajuan departemennya. HR: akses penuh termasuk gaji.' })}
           ${e && select({ name: 'status', label: 'Status Karyawan', value: e.status, options: [['active', 'Aktif'], ['inactive', 'Nonaktif (Keluar)']], span: 6, change: 'sesuaikan' })}
           ${e && html`<div class="c-6" data-resign>${field({ name: 'resign_date', type: 'date', label: 'Tanggal Keluar', value: e.resign_date ?? today() })}</div>`}
         </div>`)}
         ${section('Gaji Tetap Per Bulan', 'Dasar perhitungan payroll. Hanya HR dan karyawan ini yang bisa melihatnya.', html`<div class="grid">${SALARY.map(([name, label]) => money({ name, label, value: s[name], span: 6 }))}</div>`)}
+        </div><div>
         ${section('Data Pribadi', 'Hanya HR dan karyawan ini yang bisa melihatnya.', html`<div class="grid">
           ${select({ name: 'gender', label: 'Jenis Kelamin', value: d.gender, options: [['', '-'], ['L', 'Laki-laki'], ['P', 'Perempuan']], span: 6 })}
           ${f('birth_place', 'Tempat Lahir')}${f('birth_date', 'Tanggal Lahir', { type: 'date' })}${f('nik', 'NIK (Nomor KTP)', { inputmode: 'numeric', maxlength: 20 })}
@@ -51,8 +52,9 @@ export default {
         ${section('Pajak, BPJS, Dan Rekening', '', html`<div class="grid">
           ${select({ name: 'ptkp_status', label: 'Status PTKP', value: d.ptkp_status, options: PTKP, span: 6, help: 'TK: tidak kawin, K: kawin. Angka di belakang adalah jumlah tanggungan. Memakai keadaan pada 1 Januari tahun berjalan.' })}${f('npwp', 'NPWP')}
           ${f('bpjs_health_no', 'No. BPJS Kesehatan')}${f('bpjs_employment_no', 'No. BPJS Ketenagakerjaan')}
-          <div class="field"><span class="label">Dipotong Iuran</span><div style="display:flex;gap:10px 26px;flex-wrap:wrap;padding-top:3px">${checkbox({ name: 'bpjs_health_enrolled', label: 'BPJS Kesehatan', checked: d.bpjs_health_enrolled })}${checkbox({ name: 'bpjs_jht_enrolled', label: 'JHT, JKK, Dan JKM', checked: d.bpjs_jht_enrolled })}${checkbox({ name: 'bpjs_jp_enrolled', label: 'Jaminan Pensiun', checked: d.bpjs_jp_enrolled })}</div></div>
+          <div class="field"><span class="label">Dipotong Iuran</span><div style="display:flex;gap:1rem 2.6rem;flex-wrap:wrap;padding-top:.3rem">${checkbox({ name: 'bpjs_health_enrolled', label: 'BPJS Kesehatan', checked: d.bpjs_health_enrolled })}${checkbox({ name: 'bpjs_jht_enrolled', label: 'JHT, JKK, Dan JKM', checked: d.bpjs_jht_enrolled })}${checkbox({ name: 'bpjs_jp_enrolled', label: 'Jaminan Pensiun', checked: d.bpjs_jp_enrolled })}</div></div>
           ${f('bank_name', 'Bank', { span: 4 })}${f('bank_account_no', 'Nomor Rekening', { span: 4, inputmode: 'numeric' })}${f('bank_account_name', 'Atas Nama', { span: 4 })}</div>`)}
+        </div></div>
         <div class="form-foot"><a class="btn btn-quiet" href="${e ? `#/karyawan/${e.id}` : '#/karyawan'}">Batal</a><button class="btn">Simpan Karyawan</button></div>
       </form>`;
   },

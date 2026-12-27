@@ -136,11 +136,11 @@ export const exportSheets = (name, sheets) => downloadXlsx(file(name), sheets);
 export const exportLeave = (year, employees, balances) => {
   const byId = new Map(balances.map((b) => [b.employee_id, b]));
   return downloadXlsx(file(`Saldo Cuti ${year}`), [{
-    name: 'Saldo Cuti', title: `Saldo Cuti Tahunan ${year}`, freeze: 2,
-    columns: [col('ID', 11), col('Nama', 26), col('Departemen', 18), col('Tanggal Masuk', 14, 'date'), ...['Jatah', 'Penyesuaian', 'Terpakai', 'Menunggu', 'Sisa'].map((h) => col(h, 12, 'number'))],
+    name: 'Saldo Cuti', title: `Saldo Cuti Tahunan ${year}`, note: 'Dipinjam = cuti yang diambil sebelum hak cutinya mulai. Hari itu dipotong dari jatah tahun haknya mulai.', freeze: 2,
+    columns: [col('ID', 11), col('Nama', 26), col('Departemen', 18), col('Tanggal Masuk', 14, 'date'), col('Hak Cuti Mulai', 15, 'date'), ...['Jatah', 'Penyesuaian', 'Diambil', 'Cuti Bersama', 'Menunggu', 'Sisa', 'Dipinjam'].map((h) => col(h, 13, 'center'))],
     rows: employees.filter((e) => byId.has(e.id)).map((e) => {
       const b = byId.get(e.id);
-      return [e.employee_no, e.full_name, e.department, e.join_date, b.quota, b.adjustment, b.used, +b.pending, b.remaining];
+      return [e.employee_no, e.full_name, e.department, e.join_date, b.eligible_from, b.quota, b.adjustment, b.used - b.joint, b.joint, b.pending, b.remaining, b.borrowed];
     }),
   }]);
 };
@@ -148,12 +148,13 @@ export const exportLeave = (year, employees, balances) => {
 // Cadangan: seluruh isi database, satu lembar per tabel ---------------------------------------------------------------
 
 const TABLES = { employees: 'employee_no', employee_details: 'employee_id', employee_salaries: 'employee_id', departments: 'name', attendance: 'work_date', leave_requests: 'created_at', overtime_requests: 'created_at', attendance_corrections: 'created_at',
-  leave_quotas: 'year', leave_types: 'sort_order', holidays: 'holiday_date', work_schedules: 'start_date', work_hours: 'weekday', payroll_periods: 'period_month', payslips: 'updated_at', company_settings: 'id', employee_documents: 'created_at' };
+  leave_quotas: 'year', leave_types: 'sort_order', holidays: 'holiday_date', work_schedules: 'start_date', work_hours: 'weekday', payroll_periods: 'period_month', payslips: 'updated_at', company_settings: 'id', employee_documents: 'created_at',
+  posts: 'created_at', post_comments: 'created_at', post_reads: 'read_at' };
 
 export async function exportBackup() {
   const sheets = [];
   for (const [table, order] of Object.entries(TABLES)) {
-    const key = { employee_details: 'employee_id', employee_salaries: 'employee_id', leave_types: 'code', holidays: 'holiday_date', leave_quotas: 'employee_id', work_hours: 'schedule_id' }[table] ?? 'id';
+    const key = { employee_details: 'employee_id', employee_salaries: 'employee_id', leave_types: 'code', holidays: 'holiday_date', leave_quotas: 'employee_id', work_hours: 'schedule_id', post_reads: 'employee_id' }[table] ?? 'id';
     const rows = await fetchAll(() => db.from(table).select('*').order(order).order(key));
     const keys = rows.length ? Object.keys(rows[0]) : ['kosong'];
     sheets.push({ name: table, columns: keys.map((k) => col(k, 18)), rows: rows.map((r) => keys.map((k) => (r[k] !== null && typeof r[k] === 'object' ? JSON.stringify(r[k]) : r[k]))) });

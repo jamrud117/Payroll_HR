@@ -2,7 +2,7 @@
 
 import { rpc } from './api.js';
 import { syncClock } from './clock.js';
-import { weekday } from './date.js';
+import { shiftMonths, weekday } from './date.js';
 import { buildDays } from '../domain/workday.js';
 
 export const app = {
@@ -13,6 +13,9 @@ export const app = {
   holidays: new Map(),
   unread: 0,
   pending: 0,
+  unreadPosts: 0,
+  pendingPosts: 0,
+  version: 0,
 };
 
 const listeners = new Set();
@@ -30,6 +33,9 @@ export async function loadApp() {
     holidays: new Map(data.holidays.map((h) => [h.holiday_date, h])),
     unread: data.unread,
     pending: data.pending,
+    unreadPosts: data.unread_posts ?? 0,
+    pendingPosts: data.pending_posts ?? 0,
+    version: data.schema_version ?? 1,
   });
   listeners.forEach((fn) => fn());
 }
@@ -41,7 +47,11 @@ export function clearApp() {
 export const isAdmin = () => app.me?.role === 'admin';
 export const isApprover = () => isAdmin() || app.me?.role === 'manager';
 
-export const holidayOn = (date) => app.holidays.get(date);
+/** Libur pada tanggal itu. Cuti bersama yang tetap masuk bukan libur. */
+export function holidayOn(date) {
+  const holiday = app.holidays.get(date);
+  return holiday?.is_off ? holiday : undefined;
+}
 
 /** Jadwal yang berlaku pada suatu tanggal. Server mengurutkannya: jadwal khusus dulu, lalu jadwal biasa terbaru. */
 export const scheduleOn = (date) => app.schedules.find((s) => s.start_date <= date && (!s.end_date || s.end_date >= date)) ?? app.schedules.at(-1);
@@ -51,5 +61,8 @@ export function dayOn(date) {
   const { days } = scheduleOn(date);
   return days[weekday(date)] ?? Object.values(days)[0];
 }
-export const isWorkday = (date) => weekday(date) in scheduleOn(date).days && !app.holidays.has(date);
+export const isWorkday = (date) => weekday(date) in scheduleOn(date).days && !holidayOn(date);
+/** Tanggal hak cuti tahunan terbit. Sebelum itu cuti hanya bisa dipinjam. */
+export const leaveStart = (joinDate) => shiftMonths(joinDate, app.settings.leave_min_service_months);
+
 export const daysPerWeek = (date) => Object.keys(scheduleOn(date).days).length;

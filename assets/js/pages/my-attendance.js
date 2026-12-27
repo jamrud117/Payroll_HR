@@ -2,10 +2,13 @@ import { html } from '../core/dom.js';
 import { thisMonth, today } from '../core/clock.js';
 import { eachDay, monthEnd, monthStart } from '../core/date.js';
 import { dayMonth, duration, monthLong, number, timeOf } from '../core/format.js';
-import { app, holidayOn, isWorkday } from '../core/store.js';
+import { app, holidayOn, isWorkday, scheduleOn } from '../core/store.js';
+import { STATUS } from '../domain/status.js';
+import { groupDays, span } from '../domain/workday.js';
 import { attendanceOf, summaryOfMe } from '../services/attendance.js';
+import { calendar } from '../ui/calendar.js';
 import { icon } from '../ui/icon.js';
-import { attendancePill, empty, monthStepper, pageHead, pill, stat } from '../ui/parts.js';
+import { attendancePill, board, empty, monthStepper, pageHead, panel, pill, stat } from '../ui/parts.js';
 import { miniRail } from '../ui/rail.js';
 
 export default {
@@ -21,9 +24,9 @@ export default {
     const last = month === thisMonth() ? today() : monthEnd(month);
     const from = monthStart(month) > app.me.join_date ? monthStart(month) : app.me.join_date;
     const days = month > thisMonth() ? [...rows.keys()].sort() : eachDay(from, last).filter((d) => rows.has(d) || isWorkday(d) || holidayOn(d)).reverse();
-    return html`
+    return board(html`
       ${pageHead('Absensi Saya', { actions: html`${monthStepper(month)}<a class="btn btn-quiet" href="#/pengajuan/baru/koreksi">${icon('clock')}Koreksi Absen</a>` })}
-      ${s && html`<dl class="stats" style="margin-bottom:26px">
+      ${s && html`<dl class="stats" style="margin-bottom:2.6rem">
         ${stat('Hadir', s.hadir + s.setengah_hari, { unit: 'hari', dot: 'hadir' })}
         ${stat('Telat', s.late_count, { unit: s.late_minutes ? `kali, ${number(s.late_minutes)} mnt` : 'kali', dot: 'telat' })}
         ${stat('Izin', s.izin, { unit: 'hari', dot: 'izin' })}
@@ -35,13 +38,25 @@ export default {
       ${days.length ? html`<div class="table-wrap"><table class="table table-cards">
         <thead><tr><th>Tanggal</th><th style="width:34%">Jam Di Tempat</th><th>Masuk</th><th>Pulang</th><th>Status</th><th><span class="sr-only">Tindakan</span></th></tr></thead>
         <tbody>${days.map((d) => dayRow(d, rows.get(d)))}</tbody></table></div>`
-        : empty('Belum Ada Catatan', `Absensi ${monthLong(month)} akan muncul di sini.`, { name: 'attendance' })}`;
+        : empty('Belum Ada Catatan', `Absensi ${monthLong(month)} akan muncul di sini.`, { name: 'attendance' })}`, html`
+      ${panel('Kalender', html`${calendar(month, { look: (d) => look(d, rows.get(d)) })}
+        <p class="legend">${['hadir', 'telat', 'izin', 'sakit', 'cuti', 'dinas', 'alfa'].map((tone) => html`<span><i class="dot ${tone}"></i>${LEGEND[tone]}</span>`)}</p>`)}
+      ${panel('Jam Kerja', html`<div class="list">${groupDays(scheduleOn(last).days).map(({ label, day }) => html`<div class="row"><span class="row-main"><b>${label}</b>${day.lunch && html`<small>Istirahat ${span(day.lunch.start, day.lunch.end)}</small>`}</span><b>${span(day.start, day.end)}</b></div>`)}</div>`)}`);
   },
 
   actions: {
     bulan: (el, ctx) => ctx.setQuery({ bulan: el.dataset.value ?? el.value }),
   },
 };
+
+const LEGEND = { hadir: 'Hadir', telat: 'Telat', izin: 'Izin', sakit: 'Sakit', cuti: 'Cuti', dinas: 'Dinas', alfa: 'Alfa' };
+
+/** Warna satu tanggal di kalender */
+function look(date, r) {
+  if (!r) return {};
+  const late = r.late_minutes > 0;
+  return { tone: late ? 'telat' : STATUS[r.status].tone, note: `${STATUS[r.status].label}${late ? `, telat ${r.late_minutes} menit` : ''}` };
+}
 
 function dayRow(date, r) {
   const holiday = holidayOn(date);

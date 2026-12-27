@@ -1,14 +1,15 @@
 # PeopleHub
 
-Portal karyawan berbasis web: absensi, cuti dan izin, lembur, penggajian, dan data karyawan. Tampilannya HTML, CSS, dan JavaScript tanpa proses build, datanya di Supabase.
+Portal karyawan berbasis web: absensi, cuti dan izin, lembur, penggajian, data karyawan, dan forum informasi. Tampilannya HTML, CSS, dan JavaScript tanpa proses build, datanya di Supabase.
 
 **Mulai dari [docs/PANDUAN-SETUP.md](docs/PANDUAN-SETUP.md).** Cara memakai tiap menu ada di dalam aplikasi, di menu Panduan.
 
 ## Yang Tersedia
 
-- **Karyawan:** absen masuk dan pulang, pengajuan cuti, izin, sakit, setengah hari, dinas, training, dan cuti khusus, lembur, koreksi absen, slip gaji, profil.
+- **Semua:** forum Informasi untuk kabar libur, peraturan, dan acara, lengkap dengan komentar, foto, dan PDF. Tulisan karyawan tampil setelah disetujui HR.
+- **Karyawan:** absen masuk dan pulang, pengajuan cuti, pinjam cuti, izin, sakit, setengah hari, dinas, training, dan cuti khusus, lembur, koreksi absen, slip gaji, profil.
 - **Atasan:** persetujuan dan kehadiran departemennya.
-- **HR:** data karyawan dan impor Excel, catat kehadiran dan Alfa, lembur, penggajian (BPJS, PPh 21, THR), laporan Excel, jam kerja per hari dan jadwal puasa, hari libur, jenis cuti, riwayat perubahan, cadangan data.
+- **HR:** data karyawan dan impor Excel, catat kehadiran dan Alfa, lembur, penggajian (BPJS, PPh 21, THR), laporan Excel, jam kerja per hari dan jadwal puasa, hari libur dan aturan tiap cuti bersama, jenis cuti, riwayat perubahan, cadangan data.
 
 ## Struktur
 
@@ -45,5 +46,7 @@ npm test     # tes hitungan gaji, pajak, lembur, jadwal, dan kerapian file
 - Absensi, pengajuan, karyawan, dan gaji disimpan lewat fungsi database, yang memeriksa hak pemakainya. Data acuan seperti hari libur dan jenis cuti ditulis langsung dan dijaga Row Level Security.
 - Jam kerja selalu dicari per tanggal (`scheduleOn`, `dayOn`), karena jadwal bisa berbeda tiap hari dan berubah saat bulan puasa.
 - Hitungan gaji ada di `domain/` tanpa akses database, jadi setiap perubahan rumus bisa langsung dites.
+- Mengubah tabel atau fungsi database: naikkan `schema_version` di `setup.sql` dan `SCHEMA_VERSION` di `pages/gate.js` bersamaan, supaya aplikasi menolak berjalan dengan database versi lama.
+- Ukuran memakai `rem` (1rem = 10px, membesar sendiri di monitor lebar), dan susunan halaman memakai container query di `layout.css`. Halaman baru cukup memakai `board()` dan `panel()` dari `ui/parts.js`.
 - Menambah halaman: buat file di `pages/`, lalu daftarkan di `routes.js`. Fitur berubah berarti `pages/manual.js` ikut diperbarui.
 - `npm test` gagal bila ada fungsi, impor, atau ikon yang tidak dipakai lagi.

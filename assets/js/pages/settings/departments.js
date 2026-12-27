@@ -3,7 +3,7 @@ import { AppError } from '../../core/api.js';
 import { forgetEmployees, listDepartments, listEmployees } from '../../services/employees.js';
 import { addDepartment, deleteDepartment, renameDepartment } from '../../services/settings.js';
 import { confirmDialog, openDialog } from '../../ui/dialog.js';
-import { field, validate } from '../../ui/form.js';
+import { field, section, validate } from '../../ui/form.js';
 import { icon } from '../../ui/icon.js';
 import { empty } from '../../ui/parts.js';
 import { toast } from '../../ui/toast.js';
@@ -18,13 +18,13 @@ export default settingsPage('departemen', {
     }) };
   },
 
-  view: ({ rows }) => html`
-    <div class="section-head"><h2>Departemen</h2></div>
-    <p class="muted" style="margin-bottom:18px">Karyawan berperan Atasan melihat kehadiran dan menyetujui pengajuan karyawan di departemennya.</p>
-    <form data-do="tambah" novalidate><div class="grid" style="align-items:end">${field({ name: 'name', label: 'Nama Departemen Baru', required: true, maxlength: 60, span: 6 })}<div class="c-6"><button class="btn btn-quiet">${icon('plus')}Tambah</button></div></div></form>
-    <div style="margin-top:24px">${rows.length ? html`<div class="list">${rows.map((d) => html`<div class="row"><span class="row-main"><b>${d.name}</b><small>${d.managers.length ? `Atasan: ${d.managers.join(', ')}` : 'Belum ada atasan, pengajuan diputuskan HR'}</small></span><span class="nowrap muted">${d.count} orang</span>
+  view: ({ rows }) => html`<div class="columns is-roomy">
+    <section class="section"><div class="section-head"><h2>Departemen</h2><span class="muted">${rows.length} departemen</span></div>
+    ${rows.length ? html`<div class="list">${rows.map((d) => html`<div class="row"><span class="row-main"><b>${d.name}</b><small>${d.managers.length ? `Atasan: ${d.managers.join(', ')}` : 'Belum ada atasan, pengajuan diputuskan HR'}</small></span><span class="nowrap muted">${d.count} orang</span>
       <button type="button" class="icon-btn" data-do="ubah" data-id="${d.id}" data-name="${d.name}" aria-label="Ganti Nama ${d.name}">${icon('edit')}</button><button type="button" class="icon-btn" data-do="hapus" data-id="${d.id}" data-name="${d.name}" data-count="${d.count}" aria-label="Hapus ${d.name}">${icon('trash')}</button></div>`)}</div>`
-    : empty('Belum Ada Departemen', 'Tambahkan di atas, atau ketik langsung saat mengisi data karyawan.', { name: 'building' })}</div>`,
+    : empty('Belum Ada Departemen', 'Tambahkan di sini, atau ketik langsung saat mengisi data karyawan.', { name: 'building' })}</section>
+    <form data-do="tambah" novalidate>${section('Tambah Departemen', 'Karyawan berperan Atasan melihat kehadiran dan menyetujui pengajuan karyawan di departemennya.', html`
+      ${field({ name: 'name', label: 'Nama Departemen', required: true, maxlength: 60 })}<p style="margin-top:1.8rem"><button class="btn btn-quiet">${icon('plus')}Tambah</button></p>`)}</form></div>`,
 
   actions: {
     async tambah(form, ctx) {

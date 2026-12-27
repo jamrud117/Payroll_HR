@@ -2,10 +2,10 @@
 
 import { $, element, html } from '../core/dom.js';
 
-/** Buka dialog dan tunggu hasilnya. `content` berisi form dengan tombol submit bernilai (value). */
-export function openDialog(content, { wide = false, onOpen } = {}) {
+/** Buka dialog dan tunggu hasilnya. `content` berisi form dengan tombol submit bernilai (value). kind: 'wide' atau 'photo'. */
+export function openDialog(content, { kind, onOpen } = {}) {
   return new Promise((resolve) => {
-    const box = element(html`<dialog class="${wide && 'dialog-wide'}"><form method="dialog" novalidate>${content}</form></dialog>`);
+    const box = element(html`<dialog class="${kind && `dialog-${kind}`}"><form method="dialog" novalidate>${content}</form></dialog>`);
     document.body.append(box);
     const form = $('form', box);
     let result = null;

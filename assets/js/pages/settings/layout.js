@@ -4,18 +4,17 @@ import { $, html } from '../../core/dom.js';
 import { pageHead } from '../../ui/parts.js';
 
 const SECTIONS = [
-  ['perusahaan', 'Perusahaan Dan Lokasi'], ['jam-kerja', 'Jam Kerja'], ['cuti', 'Cuti Dan Izin'], ['libur', 'Hari Libur'],
+  ['perusahaan', 'Perusahaan Dan Lokasi'], ['jam-kerja', 'Jam Kerja'], ['cuti', 'Cuti Dan Izin'], ['libur', 'Hari Libur Dan Cuti Bersama'],
   ['penggajian', 'Penggajian'], ['departemen', 'Departemen'], ['riwayat', 'Riwayat Perubahan'], ['cadangan', 'Cadangan Data'],
 ];
 
 export const settingsPage = (key, definition) => ({
   ...definition,
-  view: (data, ctx, parts) => html`
-    ${pageHead('Pengaturan')}
-    <div class="split">
-      <nav class="subnav" aria-label="Bagian Pengaturan">${SECTIONS.map(([k, label]) => html`<a href="#/pengaturan/${k}" ${k === key && html`aria-current="page"`}>${label}</a>`)}</nav>
-      <div>${definition.view(data, ctx, parts)}</div>
-    </div>`,
+  view: (data, ctx, parts) => html`<div class="split">
+    <div class="split-nav">${pageHead('Pengaturan')}
+      <nav class="subnav" aria-label="Bagian Pengaturan">${SECTIONS.map(([k, label]) => html`<a href="#/pengaturan/${k}" ${k === key && html`aria-current="page"`}>${label}</a>`)}</nav></div>
+    <div class="split-main">${definition.view(data, ctx, parts)}</div>
+  </div>`,
   ready(root, data, ctx) {
     // Di HP daftar bagian digulir ke samping; pastikan bagian yang aktif terlihat
     $('.subnav [aria-current]', root).scrollIntoView({ inline: 'center', block: 'nearest' });

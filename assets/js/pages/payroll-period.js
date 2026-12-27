@@ -9,12 +9,12 @@ import { confirmDialog, openDialog } from '../ui/dialog.js';
 import { checkedValues, field, searchBox } from '../ui/form.js';
 import { icon } from '../ui/icon.js';
 import { openPop } from '../ui/popover.js';
-import { empty, notice, pageHead, paginate, person, pill, stat } from '../ui/parts.js';
+import { board, empty, notice, pageHead, paginate, panel, person, pill, stat } from '../ui/parts.js';
 import { printPayslips } from '../ui/payslip.js';
 import { employeePicker } from '../ui/picker.js';
 import { toast, toastError } from '../ui/toast.js';
 
-const STEPS = ['Hitung', 'Periksa', 'Tutup Periode', 'Dibayar'];
+const STEPS = [['Hitung', 'Gaji semua karyawan dihitung sekaligus'], ['Periksa', 'Bereskan daftar pemeriksaan, ubah komponen bila perlu'], ['Tutup Periode', 'Slip terbit dan terlihat karyawan'], ['Dibayar', 'Setelah transfer bank selesai']];
 const sum = (rows, get) => rows.reduce((total, row) => total + (Number(get(row)) || 0), 0);
 const isEdited = ({ overrides: o }) => Boolean(o.note) || Object.keys(o.income ?? {}).length + Object.keys(o.deductions ?? {}).length > 0;
 
@@ -31,19 +31,20 @@ export default {
   view({ period: p, slips, checks }, { state }, parts) {
     if (!p) return empty('Periode Tidak Ditemukan', 'Mungkin sudah dihapus.', { name: 'payroll', action: html`<a class="btn btn-quiet" href="#/penggajian">Ke Penggajian</a>` });
     const at = { draft: slips.length ? 1 : 0, final: 3, paid: 4 }[p.status];
-    return html`
+    return board(html`
       ${pageHead(`Gaji ${monthLong(p.period_month)}`, {
         back: ['#/penggajian', 'Penggajian'],
         note: [`Absensi ${dateRange(p.start_date, p.end_date)}`, p.pay_date && `${p.status === 'paid' ? 'dibayar' : 'rencana gajian'} ${dateShort(p.pay_date)}`].filter(Boolean).join(', '),
         actions: slips.length > 0 && html`<button class="btn btn-quiet" data-do="lain" aria-expanded="false">${icon('more')}Lainnya</button>${mainActions(p, checks)}`,
       })}
-      <ol class="steps">${STEPS.map((label, i) => html`<li class="${i < at ? 'done' : i === at ? 'now' : ''}" ${i === at && html`aria-current="step"`}><i>${i < at ? icon('check', 'icon-sm') : i + 1}</i>${label}</li>`)}</ol>
       ${!slips.length ? empty('Gaji Belum Dihitung', 'Semua karyawan yang gajinya sudah terisi dihitung sekaligus. Hasilnya masih bisa diubah satu per satu.', { name: 'calc', action: html`<button class="btn" data-do="hitung">${icon('calc')}Hitung Semua</button>` })
-        : html`${checks && issues(p, checks, slips)}
-          <dl class="stats" style="margin:24px 0 26px">${stat('Karyawan', slips.length)}${stat('Pendapatan', rupiah(sum(slips, (s) => s.gross)))}${stat('Potongan', rupiah(sum(slips, (s) => s.total_deductions)))}${stat('Gaji Bersih', rupiah(sum(slips, (s) => s.net)))}${stat('BPJS Perusahaan', rupiah(sum(slips, (s) => Object.values(s.employer).reduce((a, b) => a + b, 0))))}</dl>
+        : html`${checks?.stale && html`<div style="margin-bottom:2rem">${notice('Ada absensi, lembur, data karyawan, atau pengaturan yang berubah setelah gaji dihitung. Hitung ulang dulu sebelum menutup periode; nilai yang Anda ubah sendiri tetap dipertahankan.', { tone: 'warn', name: 'warn' })}</div>`}
+          <dl class="stats" style="margin-bottom:2.6rem">${stat('Karyawan', slips.length)}${stat('Pendapatan', rupiah(sum(slips, (s) => s.gross)))}${stat('Potongan', rupiah(sum(slips, (s) => s.total_deductions)))}${stat('Gaji Bersih', rupiah(sum(slips, (s) => s.net)))}${stat('BPJS Perusahaan', rupiah(sum(slips, (s) => Object.values(s.employer).reduce((a, b) => a + b, 0))))}</dl>
           <div class="filters">${searchBox({ value: state.q, placeholder: 'Cari Karyawan', input: 'cari' })}${slips.some(isEdited) && html`<button type="button" class="chip" data-do="diubah" aria-pressed="${!!state.edited}">Diubah HR <span class="n">${slips.filter(isEdited).length}</span></button>`}</div>
           ${parts.list}
-          ${p.calculated_at && html`<p class="hint" style="margin-top:12px">Terakhir dihitung ${dateTime(p.calculated_at)}.</p>`}`}`;
+          ${p.calculated_at && html`<p class="hint" style="margin-top:1.2rem">Terakhir dihitung ${dateTime(p.calculated_at)}.</p>`}`}`, html`
+      ${panel('Langkah', html`<ol class="steps">${STEPS.map(([label, note], i) => html`<li class="${i < at ? 'done' : i === at ? 'now' : ''}" ${i === at && html`aria-current="step"`}><i>${i < at ? icon('check', 'icon-sm') : i + 1}</i><span>${label}<small>${note}</small></span></li>`)}</ol>`)}
+      ${checks && slips.length > 0 && panel('Pemeriksaan', issues(p, checks, slips))}`, 'late');
   },
 
   parts: {
@@ -52,11 +53,11 @@ export default {
       const words = (state.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
       const { rows, bar } = paginate(slips.filter((s) => (!state.edited || isEdited(s)) && words.every((w) => `${s.employee.full_name} ${s.employee.employee_no} ${s.employee.department}`.toLowerCase().includes(w))), state.page, 40);
       if (!rows.length) return empty('Tidak Ada Yang Cocok', 'Ubah kata pencarian.', { name: 'search' });
-      return html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Karyawan</th><th class="num">Hadir</th><th class="num">Alfa</th><th class="num">Lembur</th><th class="num">Pendapatan</th><th class="num">Potongan</th><th class="num">Gaji Bersih</th><th><span class="sr-only">Perubahan HR</span></th></tr></thead>
+      return html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Karyawan</th><th class="roomy-only">Jabatan</th><th class="num">Hadir</th><th class="num">Alfa</th><th class="num">Lembur</th><th class="num">Pendapatan</th><th class="num">Potongan</th><th class="num">Gaji Bersih</th><th><span class="sr-only">Perubahan HR</span></th></tr></thead>
         <tbody>${rows.map((s) => {
           const hours = (s.employee.weekday_hours ?? 0) + (s.employee.holiday_hours ?? 0);
           return html`<tr data-href="#/penggajian/${period.id}/${s.id}"><td>${person(s.employee, { href: `#/penggajian/${period.id}/${s.id}`, note: s.employee.department || s.employee.employee_no })}</td>
-            <td class="num desktop-only">${s.attendance.hadir + s.attendance.setengah_hari}</td><td class="num desktop-only">${s.attendance.alfa || '-'}</td><td class="num desktop-only">${hours ? `${decimal(hours)} jam` : '-'}</td>
+            <td class="roomy-only">${s.employee.position || '-'}</td><td class="num desktop-only">${s.attendance.hadir + s.attendance.setengah_hari}</td><td class="num desktop-only">${s.attendance.alfa || '-'}</td><td class="num desktop-only">${hours ? `${decimal(hours)} jam` : '-'}</td>
             <td class="num desktop-only">${rupiah(s.gross)}</td><td class="num desktop-only">${rupiah(s.total_deductions)}</td><td class="num strong">${rupiah(s.net)}</td><td>${isEdited(s) && pill('Diubah', 'tunggu')}</td></tr>`;
         })}</tbody></table></div>${bar}`;
     },
@@ -138,6 +139,7 @@ function openIssues(p, c, slips) {
     [c.no_salary, `${c.no_salary} karyawan dilewati karena gajinya belum diisi`, '#/karyawan', 'Buka Karyawan'],
     [c.no_bank, `${c.no_bank} karyawan belum punya nomor rekening`, '#/karyawan', 'Buka Karyawan'],
     [tax, `PPh 21 ${tax} karyawan memakai tarif bulanan karena slip tahun ini di aplikasi belum lengkap. Isi hasil hitungan tahunannya di slip`],
+    [c.borrowed_leave, `${c.borrowed_leave} karyawan keluar sebelum hak cutinya mulai dan sudah memakai pinjam cuti. Bila perlu, isi potongannya di Potongan Lain pada slipnya`],
     [c.earlier_draft, `${c.earlier_draft} periode sebelumnya di tahun ini masih draf`, '#/penggajian', 'Lihat Periode'],
     [p.end_date >= today(), `Periode baru selesai ${dateShort(p.end_date)}, absensi sesudah hari ini belum ikut dihitung`],
   ].filter(([found]) => found);
@@ -145,8 +147,7 @@ function openIssues(p, c, slips) {
 
 function issues(p, checks, slips) {
   const list = openIssues(p, checks, slips);
-  return html`${checks.stale && html`<div style="margin-bottom:16px">${notice('Ada absensi, lembur, data karyawan, atau pengaturan yang berubah setelah gaji dihitung. Hitung ulang dulu sebelum menutup periode; nilai yang Anda ubah sendiri tetap dipertahankan.', { tone: 'warn', name: 'warn' })}</div>`}
-    <ul class="issues">${list.length ? list.map(([, text, href, label]) => html`<li>${icon('alert')}<span>${text}</span>${href && html`<a class="link" href="${href}">${label}</a>`}</li>`) : html`<li class="ok">${icon('check-circle')}<span>Semua pemeriksaan beres.</span></li>`}</ul>`;
+  return html`<ul class="issues">${list.length ? list.map(([, text, href, label]) => html`<li>${icon('alert')}<span>${text}.${href && html` <a class="link" href="${href}">${label}</a>`}</span></li>`) : html`<li class="ok">${icon('check-circle')}<span>Semua pemeriksaan beres.</span></li>`}</ul>`;
 }
 
 const MORE = {
@@ -158,7 +159,7 @@ const MORE = {
     const result = await openDialog(html`<div class="dialog-body"><h2>Isi THR</h2><p>Satu bulan gaji pokok dan tunjangan jabatan untuk masa kerja 12 bulan atau lebih, dan prorata untuk masa kerja 1 sampai 11 bulan.</p>
       ${field({ name: 'date', type: 'date', label: 'Tanggal Hari Raya', value: eid?.holiday_date ?? today(), required: true, help: 'Masa kerja dihitung sampai tanggal ini.' })}
       <div class="field"><span class="label">Karyawan</span>${employeePicker({ name: 'orang', employees: people, selected: people.map((e) => e.id) })}</div></div>
-      <div class="dialog-foot"><button type="button" class="btn btn-quiet" data-close>Batal</button><button class="btn" value="ya">Isi THR</button></div>`, { wide: true });
+      <div class="dialog-foot"><button type="button" class="btn btn-quiet" data-close>Batal</button><button class="btn" value="ya">Isi THR</button></div>`, { kind: 'wide' });
     if (result?.value !== 'ya' || !result.data.date) return;
     const ids = new Set(checkedValues(result.form, 'orang'));
     await fillThr(period, ids, result.data.date);

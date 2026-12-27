@@ -1,17 +1,19 @@
 // HR mencatat kehadiran untuk satu atau banyak karyawan: hadir, izin, sakit, cuti, dinas, sampai alfa
 
-import { $, html } from '../core/dom.js';
+import { $, html, paint } from '../core/dom.js';
 import { minuteOf, today } from '../core/clock.js';
-import { dateShort } from '../core/format.js';
-import { app, dayOn } from '../core/store.js';
+import { diffDays, eachDay } from '../core/date.js';
+import { dateRange, dateShort } from '../core/format.js';
+import { app, dayOn, isWorkday } from '../core/store.js';
 import { HAS_CLOCK } from '../domain/status.js';
-import { timeValue } from '../domain/workday.js';
+import { span, timeValue } from '../domain/workday.js';
 import { attendanceOf, saveAttendance } from '../services/attendance.js';
 import { listEmployees } from '../services/employees.js';
-import { checkbox, checkedValues, field, section, textarea, validate } from '../ui/form.js';
+import { checkbox, checkedValues, field, readForm, section, textarea, validate } from '../ui/form.js';
 import { setValue } from '../ui/pick.js';
 import { employeePicker } from '../ui/picker.js';
-import { notice, pageHead } from '../ui/parts.js';
+import { board, notice, pageHead, pairs, panel } from '../ui/parts.js';
+import { planRail } from '../ui/rail.js';
 import { toast } from '../ui/toast.js';
 
 const time = (ts) => (ts ? timeValue(minuteOf(ts)) : null);
@@ -30,31 +32,33 @@ export default {
     const main = types.filter((t) => t.attendance_status !== 'cuti_khusus');
     const special = types.filter((t) => t.attendance_status === 'cuti_khusus');
     const chip = (value, label) => html`<label class="chip"><input type="radio" name="kind" value="${value}" ${value === current && 'checked'} data-change="status">${label}</label>`;
-    return html`
+    return board(html`
       ${pageHead('Catat Kehadiran', { back: ['#/kehadiran', 'Kehadiran'], note: 'Mengisi atau menimpa catatan pada tanggal yang dipilih. Setiap perubahan tercatat di Riwayat Perubahan.' })}
-      <form data-do="simpan" novalidate>
+      <form data-do="simpan" data-input="ringkas" data-change="ringkas" novalidate>
         ${section('Status', 'Alfa memotong gaji dan menggugurkan premi kehadiran sesuai pengaturan payroll.', html`
           <div class="chips">${chip('hadir', 'Hadir')}${main.map((t) => chip(t.code, t.name))}${chip('alfa', 'Alfa')}</div>
-          ${special.length > 0 && html`<p class="label" style="margin:16px 0 8px">Cuti Khusus</p><div class="chips">${special.map((t) => chip(t.code, t.name))}</div>`}`)}
-        ${section('Waktu', 'Rentang tanggal hanya mengisi hari kerja.', html`<div class="grid">
+          ${special.length > 0 && html`<p class="label" style="margin:1.6rem 0 .8rem">Cuti Khusus</p><div class="chips">${special.map((t) => chip(t.code, t.name))}</div>`}`)}
+        ${section('Waktu', '', html`<div class="grid">
           ${field({ name: 'from', type: 'date', label: 'Mulai Tanggal', required: true, value: date, span: 6, change: 'mulai' })}
           ${field({ name: 'to', type: 'date', label: 'Sampai Tanggal', required: true, value: date, span: 6, change: 'sampai' })}
           <div data-schedule>${checkbox({ name: 'by_schedule', label: 'Pakai Jam Sesuai Jadwal', note: 'Jam masuk dan pulang mengikuti jadwal tiap tanggal, termasuk hari Jumat dan bulan puasa.', change: 'status' })}</div>
           <div class="c-6" data-clock>${field({ name: 'in', type: 'time', label: 'Jam Masuk', value: time(record?.clock_in) ?? timeValue(day.start) })}</div>
           <div class="c-6" data-clock>${field({ name: 'out', type: 'time', label: 'Jam Pulang', value: record ? time(record.clock_out) : timeValue(day.end), hint: 'Kosongkan bila belum pulang.' })}</div>
-          <div data-half><span class="label">Tidak Masuk</span><div class="chips" style="margin-top:7px"><label class="chip"><input type="radio" name="half" value="pagi" ${record?.half_day_off !== 'siang' && 'checked'}>Pagi</label><label class="chip"><input type="radio" name="half" value="siang" ${record?.half_day_off === 'siang' && 'checked'}>Siang</label></div></div>
+          <div data-half><span class="label">Tidak Masuk</span><div class="chips" style="margin-top:.7rem"><label class="chip"><input type="radio" name="half" value="pagi" ${record?.half_day_off !== 'siang' && 'checked'}>Pagi</label><label class="chip"><input type="radio" name="half" value="siang" ${record?.half_day_off === 'siang' && 'checked'}>Siang</label></div></div>
         </div>`)}
         ${section('Karyawan', 'Bisa lebih dari satu.', html`<div class="field">${employeePicker({ name: 'employees', employees, selected: picked ? [picked] : [] })}</div>`)}
         ${section('Keterangan', '', textarea({ name: 'notes', label: 'Catatan', optional: true, value: record?.notes }))}
         ${record?.request_id && notice('Catatan ini berasal dari pengajuan yang disetujui. Menyimpan perubahan akan melepasnya dari pengajuan itu.', { tone: 'warn', name: 'warn' })}
         <div class="form-foot"><a class="btn btn-quiet" href="#/kehadiran?tanggal=${date}">Batal</a><button class="btn">Simpan Catatan</button></div>
-      </form>`;
+      </form>`, html`<div data-recap></div>
+      ${panel('Perlu Diketahui', html`<ul class="tips"><li>Catatan yang sudah ada pada tanggal itu ditimpa.</li><li>Rentang beberapa hari hanya mengisi hari kerja.</li><li>Untuk mencari hari yang belum punya catatan, pakai <a class="link" href="#/kehadiran/alfa">Tandai Alfa</a>.</li></ul>`)}`, 'form');
   },
 
   ready: (root) => adapt(root),
 
   actions: {
     status: (el, ctx) => adapt(ctx.root),
+    ringkas: (form, ctx) => recap(ctx.root),
     mulai(el, ctx) {
       if (!el.value) return;
       const { to, in: from, out: until } = el.form.elements;
@@ -108,4 +112,20 @@ function adapt(root) {
     $('input', el).disabled = el.hidden;
   });
   $('[data-half]', root).hidden = status !== 'setengah_hari';
+  recap(root);
+}
+
+/** Panel ringkasan: berapa catatan yang akan disimpan, dan untuk siapa */
+function recap(root) {
+  const form = $('form', root);
+  const { from, to, kind, in: start, out: end, by_schedule: planned } = readForm(form);
+  if (!from || !to || to < from || diffDays(from, to) > 100) return;
+  const people = checkedValues(form, 'employees').length;
+  const days = eachDay(from, to).filter((d) => isWorkday(d) || (from === to && kind === 'hadir')).length;
+  const label = { hadir: 'Hadir', alfa: 'Alfa' }[kind] ?? app.leaveTypes.get(kind).name;
+  const day = dayOn(from);
+  paint($('[data-recap]', root), html`${panel('Yang Akan Dicatat', html`<p class="figure">${people * days} <small>catatan</small></p>
+    <div style="margin-top:1.4rem">${pairs([['Status', label], ['Tanggal', dateRange(from, to)], ['Hari Kerja', `${days} hari`], ['Karyawan', people ? `${people} orang` : 'Belum dipilih'],
+      start !== undefined && ['Jam', [start, end].filter(Boolean).map((t) => t.replace(':', '.')).join(' - ')], planned && ['Jam', 'Sesuai jadwal']].filter(Boolean))}</div>`)}
+    ${panel(`Jam Kerja ${dateShort(from)}`, html`${planRail(day)}<p style="margin-top:.6rem"><b>${span(day.start, day.end)}</b>${day.lunch && `, istirahat ${span(day.lunch.start, day.lunch.end)}`}</p>`)}`);
 }

@@ -37,7 +37,7 @@ export function startLive(onNotification) {
   const scope = isApprover() ? {} : mine;
   for (const table of ['attendance', 'leave_requests', 'overtime_requests', 'attendance_corrections']) listen(table, scope);
   listen('notifications', mine, (payload) => payload.eventType === 'INSERT' && onNotification(payload.new));
-  for (const table of ['payroll_periods', 'company_settings', 'work_schedules', 'holidays']) listen(table);
+  for (const table of ['payroll_periods', 'company_settings', 'work_schedules', 'holidays', 'posts', 'post_comments']) listen(table);
   channel.subscribe();
 }
 

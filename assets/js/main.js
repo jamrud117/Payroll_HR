@@ -6,7 +6,7 @@ import { startLive, stopLive, onChange } from './core/live.js';
 import { reloadPage, startRouter, stopRouter } from './core/router.js';
 import { app, clearApp, loadApp } from './core/store.js';
 import { debounce, html, paint } from './core/dom.js';
-import { showGate } from './pages/gate.js';
+import { SCHEMA_VERSION, showGate } from './pages/gate.js';
 import { renderShell } from './ui/shell.js';
 import { toast, toastError } from './ui/toast.js';
 
@@ -24,11 +24,15 @@ async function openGate() {
   let status = null;
   if (isConfigured) status = await rpc('app_status').catch(console.error);
   closeGate?.();
-  closeGate = await showGate(host, { done: openApp, status, problem: status ? null : problem });
+  closeGate = await showGate(host, { done: openApp, status, problem: status?.schema_version >= SCHEMA_VERSION ? null : problem });
 }
 
 async function openApp() {
   await loadApp();
+  if (app.version < SCHEMA_VERSION) {
+    await openGate(); // berkas aplikasi sudah baru, databasenya belum
+    return;
+  }
   closeGate?.();
   closeGate = null;
   if (!location.hash || /^#\/(masuk|aktivasi)/.test(location.hash)) history.replaceState(null, '', '#/beranda');
@@ -51,7 +55,7 @@ async function boot() {
   db.auth.onAuthStateChange((event) => {
     if (event === 'SIGNED_OUT' && app.me) setTimeout(openGate);
   });
-  onChange(['notifications', 'leave_requests', 'overtime_requests', 'attendance_corrections', 'company_settings', 'work_schedules', 'holidays'], refreshApp);
+  onChange(['notifications', 'leave_requests', 'overtime_requests', 'attendance_corrections', 'company_settings', 'work_schedules', 'holidays', 'posts'], refreshApp);
 
   // Kembali ke aplikasi setelah lama ditinggal (HP terkunci): segarkan jam dan data.
   let hiddenAt = 0;

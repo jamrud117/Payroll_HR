@@ -8,9 +8,11 @@ import { downloadXlsx } from '../services/xlsx.js';
 import { confirmDialog } from '../ui/dialog.js';
 import { optionList, searchBox } from '../ui/form.js';
 import { icon } from '../ui/icon.js';
+import { balanceText } from '../ui/leave-balance.js';
 import { openPop } from '../ui/popover.js';
 import { empty, pageHead, paginate, person, pill } from '../ui/parts.js';
 import { toast, toastError } from '../ui/toast.js';
+import { tenure } from './profile.js';
 
 const ACCOUNT = {
   aktif: ['Akun Aktif', (e) => e.user_id],
@@ -45,10 +47,10 @@ export default {
         && (!state.account || ACCOUNT[state.account][1](e)) && words.every((w) => `${e.full_name} ${e.employee_no} ${e.position}`.toLowerCase().includes(w)));
       const { rows, bar } = paginate(found, state.page, 30);
       if (!rows.length) return empty('Tidak Ada Yang Cocok', 'Ubah penyaring atau kata pencarian.', { name: 'search' });
-      return html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Karyawan</th><th>Departemen</th><th>Masuk</th><th>Status Kerja</th><th class="num">Sisa Cuti</th><th class="num">Gaji Pokok</th><th>Akun</th></tr></thead>
+      return html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Karyawan</th><th>Departemen</th><th class="medium-only">Masuk</th><th class="roomy-only">Masa Kerja</th><th>Status Kerja</th><th class="roomy-only">Akhir Kontrak</th><th class="roomy-only">Nomor HP</th><th class="num">Sisa Cuti</th><th class="num">Gaji Pokok</th><th>Akun</th></tr></thead>
         <tbody>${rows.map((e) => html`<tr data-href="#/karyawan/${e.id}"><td>${person(e, { href: `#/karyawan/${e.id}` })}</td><td class="wide">${e.department || '-'}<small>${e.position}</small></td>
-          <td class="nowrap desktop-only">${dateShort(e.join_date)}</td><td class="desktop-only">${e.status === 'active' ? EMPLOYMENT[e.employment_type] : pill('Nonaktif')}${e.role !== 'employee' && html`<small>${ROLE[e.role]}</small>`}</td>
-          <td class="num desktop-only">${e.balance?.remaining ?? '-'}</td><td class="num desktop-only">${rupiah(e.salary.basic_salary)}</td><td class="up">${e.status === 'active' ? accountPill(e) : html`<span class="phone-only">${pill('Nonaktif')}</span>`}</td></tr>`)}</tbody></table></div>${bar}
+          <td class="nowrap medium-only">${dateShort(e.join_date)}</td><td class="nowrap roomy-only">${tenure(e.join_date, e.resign_date ?? today())}</td><td class="desktop-only">${e.status === 'active' ? EMPLOYMENT[e.employment_type] : pill('Nonaktif')}${e.role !== 'employee' && html`<small>${ROLE[e.role]}</small>`}</td>
+          <td class="nowrap roomy-only">${dateShort(e.contract_end_date)}</td><td class="nowrap roomy-only">${e.phone || '-'}</td><td class="num desktop-only">${e.balance ? balanceText(e.balance) : '-'}</td><td class="num desktop-only">${rupiah(e.salary.basic_salary)}</td><td class="up">${e.status === 'active' ? accountPill(e) : html`<span class="phone-only">${pill('Nonaktif')}</span>`}</td></tr>`)}</tbody></table></div>${bar}
         ${employees.length === 1 && empty('Baru Ada Anda Di Sini', 'Tambahkan karyawan satu per satu, atau impor sekaligus dari Excel.', { name: 'people', action: html`<a class="btn" href="#/karyawan/impor">${icon('upload')}Impor Dari Excel</a>` })}`;
     },
   },

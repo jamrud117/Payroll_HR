@@ -5,7 +5,7 @@ import { AppError, connect, db, isConfigured, readable, rpc, run, setRemember } 
 import { minuteOf, syncClock, today } from '../core/clock.js';
 import { weekday } from '../core/date.js';
 import { parse } from '../core/router.js';
-import { buildDays } from '../domain/workday.js';
+import { buildDays, fromMinutes, span } from '../domain/workday.js';
 import { checkbox, field, password, setError, validate } from '../ui/form.js';
 import { icon } from '../ui/icon.js';
 import { notice } from '../ui/parts.js';
@@ -14,11 +14,21 @@ import { dayRail } from '../ui/rail.js';
 import { openDialog } from '../ui/dialog.js';
 import { toast, toastError } from '../ui/toast.js';
 
+/** Versi database yang dibutuhkan aplikasi ini. Naikkan bersama app.meta di setup.sql. */
+export const SCHEMA_VERSION = 2;
+
 // Digambar bila database belum bisa dihubungi, jadi jadwal sebenarnya belum diketahui
 const HOURS = { work_start: '08:00', lunch_start: '12:00', lunch_end: '13:00', work_end: '17:00' };
 const DEFAULT_SCHEDULE = { water_breaks: [], water_break_minutes: 0, days: { 1: HOURS, 2: HOURS, 3: HOURS, 4: HOURS, 5: HOURS } };
 
 let stop = () => {};
+
+/** Urutan jam hari ini, dibaca dari kiri ke kanan di bawah garis hari */
+const agenda = (day) => [
+  ['Masuk', fromMinutes(day.start)],
+  ...day.segments.filter((s) => s.kind !== 'work').map((s) => (s.kind === 'lunch' ? ['Istirahat', span(s.start, s.end)] : ['Water Break', fromMinutes(s.start)])),
+  ['Pulang', fromMinutes(day.end)],
+];
 
 function frame(host, status, content) {
   stop();
@@ -30,6 +40,7 @@ function frame(host, status, content) {
     <aside class="gate-side" aria-label="Jam Kerja Hari Ini">
       <div class="gate-brand"><img src="assets/img/logo-light.svg" alt="" width="38" height="38"><span><span class="brand-name">PeopleHub</span><span class="brand-org">${status?.settings.company_name ?? 'Portal Karyawan'}</span></span></div>
       <div class="clock">${clockFace(day, off, schedule)}<div class="clock-rail">${dayRail(day, { minute: minuteOf() })}</div></div>
+      ${status && !off && html`<dl class="gate-plan">${agenda(day).map(([label, time]) => html`<div><dt>${label}</dt><dd>${time}</dd></div>`)}</dl>`}
     </aside>
     <main class="gate-main">${content}</main>
   </div>`);
@@ -169,6 +180,7 @@ async function inspect(url, key) {
     steps.push(['Supabase Menjawab', !offline, 'Alamatnya tidak bisa dihubungi. Periksa SUPABASE_URL dan koneksi internet. Project paket gratis juga berhenti sendiri bila seminggu tidak dipakai: buka dasbor Supabase, lalu klik Resume project.']);
     if (!offline) steps.push(['Kunci Diterima', !badKey, 'Kunci ditolak. Salin lagi Publishable key dari tombol Connect di dasbor project.']);
     if (!offline && !badKey) steps.push(['Database Terpasang', !!data, 'Fungsi database belum ada. Buka SQL Editor di Supabase, tempel seluruh isi supabase/setup.sql, lalu klik Run.']);
+    if (data) steps.push(['Versi Database Sesuai', data.schema_version >= SCHEMA_VERSION, 'Aplikasinya sudah versi baru, databasenya belum. Buka SQL Editor di Supabase, tempel seluruh isi supabase/setup.sql yang baru, lalu klik Run. Data yang ada tidak berubah.']);
   }
   return steps;
 }
@@ -176,7 +188,7 @@ async function inspect(url, key) {
 const checklist = (steps) => html`<ul class="checks">${steps.map(([title, ok, fix]) => html`<li class="${ok ? 'ok' : 'bad'}">${icon(ok ? 'check-circle' : 'x-circle')}<span><b>${title}</b>${!ok && html`<small>${fix}</small>`}</span></li>`)}</ul>`;
 
 function diagnose(host, status, done, { url, key }) {
-  frame(host, null, html`<form class="gate-form" style="max-width:460px" novalidate>
+  frame(host, null, html`<form class="gate-form" style="max-width:46rem" novalidate>
     <header><h1>Aplikasi Belum Tersambung</h1><p>Selesaikan tanda silang di bawah, lalu muat ulang halaman ini.</p></header>
     <div data-steps>${notice('Memeriksa sambungan...', { name: 'refresh' })}</div>
     <button class="btn btn-block" data-retry type="button">Muat Ulang</button>
@@ -195,7 +207,7 @@ function diagnose(host, status, done, { url, key }) {
     const clean = data.url.replace(/\/(rest\/v1)?\/?$/, '');
     const steps = await inspect(clean, data.key);
     const code = `export const SUPABASE_URL = '${clean}';\nexport const SUPABASE_KEY = '${data.key}';`;
-    paint($('[data-result]', host), html`${checklist(steps)}${steps.every((s) => s[1]) && html`<p style="margin:10px 0 8px">Semua cocok. Ganti isi <b>assets/js/config.js</b> dengan ini:</p><code class="code">${code}</code>`}`);
+    paint($('[data-result]', host), html`${checklist(steps)}${steps.every((s) => s[1]) && html`<p style="margin:1rem 0 .8rem">Semua cocok. Ganti isi <b>assets/js/config.js</b> dengan ini:</p><code class="code">${code}</code>`}`);
   });
 }
 

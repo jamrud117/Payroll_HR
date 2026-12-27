@@ -23,6 +23,9 @@ export function html(strings, ...values) {
   return new Html(out);
 }
 
+/** Tulisan pengguna: alamat web di dalamnya bisa diklik, selebihnya teks biasa */
+export const withLinks = (text) => text.split(/(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]])/).map((piece, i) => (i % 2 ? html`<a href="${piece}" target="_blank" rel="noopener noreferrer">${piece}</a>` : piece));
+
 /** Teks yang sudah pasti aman, misalnya potongan SVG tulisan sendiri */
 export const raw = (text) => new Html(String(text));
 
@@ -30,7 +33,7 @@ export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 export function paint(element, content) {
-  element.innerHTML = String(content);
+  element.innerHTML = part(content);
 }
 
 export function element(content) {

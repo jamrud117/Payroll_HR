@@ -2,18 +2,18 @@ import { $, html } from '../core/dom.js';
 import { db, run } from '../core/api.js';
 import { thisMonth, today } from '../core/clock.js';
 import { addDays, monthEnd, monthStart } from '../core/date.js';
-import { dateLong, dateShort, fileSize, monthLong, rupiah } from '../core/format.js';
+import { dateLong, dateShort, dayMonth, fileSize, monthLong, rupiah, timeOf } from '../core/format.js';
 import { app } from '../core/store.js';
 import { EMPLOYMENT, ROLE } from '../domain/status.js';
 import { attendanceOf, summary as attendanceSummary } from '../services/attendance.js';
 import { deleteEmployee, getEmployee, issueCodes, leaveBalances, resetAccess, saveQuota } from '../services/employees.js';
-import { ACCEPT, openFile, removeFile, upload } from '../services/files.js';
+import { ACCEPT, openFile, removeFiles, upload } from '../services/files.js';
 import { confirmDialog, openDialog } from '../ui/dialog.js';
 import { field, section, validate } from '../ui/form.js';
-import { dayRow } from '../ui/day-row.js';
 import { icon } from '../ui/icon.js';
 import { openPop } from '../ui/popover.js';
-import { avatar, empty, notice, pairs, pill, stat } from '../ui/parts.js';
+import { balanceStat, balanceView } from '../ui/leave-balance.js';
+import { attendancePill, avatar, board, empty, notice, pairs, panel, pill, stat } from '../ui/parts.js';
 import { toast, toastError } from '../ui/toast.js';
 import { tenure } from './profile.js';
 
@@ -35,29 +35,30 @@ export default {
     const d = e.details;
     const wage = e.salary;
     const active = e.status === 'active';
-    return html`
+    return board(html`
       <header class="page-head"><div><a class="crumb" href="#/karyawan">${icon('back', 'icon-sm')}Karyawan</a>
-        <div class="person" style="gap:16px">${avatar(e.full_name, 'avatar-lg')}<span><h1 tabindex="-1">${e.full_name}</h1><p>${[e.employee_no, e.position, e.department].filter(Boolean).join(', ')}${!active && html` ${pill('Nonaktif')}`}</p></span></div></div>
+        <div class="person" style="gap:1.6rem">${avatar(e.full_name, 'avatar-lg')}<span><h1 tabindex="-1">${e.full_name}</h1><p>${[e.employee_no, e.position, e.department].filter(Boolean).join(', ')}${!active && html` ${pill('Nonaktif')}`}</p></span></div></div>
         <div class="page-actions"><button class="btn btn-quiet" data-do="lain" aria-expanded="false">${icon('more')}Lainnya</button><a class="btn" href="#/karyawan/${e.id}/ubah">${icon('edit')}Ubah Data</a></div></header>
-      ${active && !e.user_id && html`<div style="margin-bottom:24px">${notice(e.email ? html`${e.full_name.split(' ')[0]} belum mengaktifkan akun. <button type="button" class="link" data-do="kode">Buat Kode Aktivasi</button>` : html`Belum ada email, jadi karyawan ini belum bisa masuk ke aplikasi. <a href="#/karyawan/${e.id}/ubah">Isi Email</a>`, { tone: 'warn', name: 'key' })}</div>`}
-      ${s && html`<dl class="stats" style="margin-bottom:26px">
+      ${active && !e.user_id && html`<div style="margin-bottom:2.4rem">${notice(e.email ? html`${e.full_name.split(' ')[0]} belum mengaktifkan akun. <button type="button" class="link" data-do="kode">Buat Kode Aktivasi</button>` : html`Belum ada email, jadi karyawan ini belum bisa masuk ke aplikasi. <a href="#/karyawan/${e.id}/ubah">Isi Email</a>`, { tone: 'warn', name: 'key' })}</div>`}
+      ${s && html`<dl class="stats" style="margin-bottom:2.6rem">
         ${stat(`Hadir, ${monthLong(thisMonth())}`, s.hadir + s.setengah_hari, { unit: 'hari', dot: 'hadir' })}${stat('Telat', s.late_count, { unit: 'kali', dot: 'telat' })}
-        ${stat('Izin, Sakit, Cuti', s.izin + s.sakit + s.cuti + s.cuti_khusus + s.cuti_pengganti, { unit: 'hari', dot: 'cuti' })}${stat('Alfa', s.alfa, { unit: 'hari', dot: 'alfa' })}${balance && stat('Sisa Cuti', balance.remaining, { unit: 'hari' })}</dl>`}
+        ${stat('Izin, Sakit, Cuti', s.izin + s.sakit + s.cuti + s.cuti_khusus + s.cuti_pengganti, { unit: 'hari', dot: 'cuti' })}${stat('Alfa', s.alfa, { unit: 'hari', dot: 'alfa' })}${balance && balanceStat(balance)}</dl>`}
       ${section('Data Kerja', '', pairs([['Status Kerja', EMPLOYMENT[e.employment_type]], ['Tanggal Masuk', dateLong(e.join_date)], ['Masa Kerja', tenure(e.join_date, e.resign_date ?? today())], e.contract_end_date && ['Akhir Kontrak', dateLong(e.contract_end_date)], e.resign_date && ['Tanggal Keluar', dateLong(e.resign_date)],
         ['Email Login', e.email], ['Nomor HP', e.phone], ['Peran Di Aplikasi', ROLE[e.role]], ['Akun', e.user_id ? 'Aktif' : 'Belum Aktif']].filter(Boolean)))}
       ${section('Gaji Tetap', 'Per bulan.', pairs([['Gaji Pokok', rupiah(wage.basic_salary)], ['Tunjangan Jabatan', rupiah(wage.position_allowance)], ['Tunjangan Performa', rupiah(wage.performance)], ['Tunjangan Perumahan', rupiah(wage.housing)], ['Uang Makan', rupiah(wage.meal)], ['Premi Kehadiran', rupiah(wage.attendance_premium)], ['Tunjangan Service', rupiah(wage.service)]]))}
       ${section('Data Pribadi', '', pairs([['Tempat, Tanggal Lahir', [d.birth_place, d.birth_date && dateShort(d.birth_date)].filter(Boolean).join(', ')], ['Alamat', d.address], ['NIK', d.nik], ['NPWP', d.npwp], ['Status PTKP', d.ptkp_status], ['BPJS Kesehatan', d.bpjs_health_no], ['BPJS Ketenagakerjaan', d.bpjs_employment_no],
         ['Rekening', [d.bank_name, d.bank_account_no].filter(Boolean).join(' ')], ['Atas Nama', d.bank_account_name], ['Kontak Darurat', [d.emergency_name, d.emergency_phone].filter(Boolean).join(', ')]]))}
-      ${balance && html`<form data-do="saldo" novalidate>${section('Saldo Cuti', 'Atur bila hak cutinya berbeda dari jatah bawaan, ada sisa tahun lalu, atau sebagian sudah terpakai sebelum memakai aplikasi.', html`
-        <div class="filters"><div class="stepper"><button type="button" class="icon-btn" data-do="tahun" data-value="-1" aria-label="Tahun Sebelumnya">${icon('left')}</button><b style="padding:0 8px">${state.year}</b><button type="button" class="icon-btn" data-do="tahun" data-value="1" aria-label="Tahun Berikutnya">${icon('right')}</button></div>
-          <span class="muted">Terpakai ${balance.used} hari, menunggu ${+balance.pending} hari, sisa <b style="color:var(--ink)">${balance.remaining} hari</b></span></div>
-        <div class="grid">${field({ name: 'quota', type: 'number', label: 'Hak Cuti', value: balance.quota, min: 0, max: 60, suffix: 'hari', span: 4, required: true })}
-          ${field({ name: 'adjustment', type: 'number', label: 'Penyesuaian', value: balance.adjustment, min: -60, max: 60, suffix: 'hari', span: 4, required: true, help: 'Angka positif menambah saldo, misalnya sisa cuti tahun lalu. Angka negatif mengurangi, misalnya cuti yang sudah diambil sebelum memakai aplikasi.' })}
-          ${field({ name: 'note', label: 'Catatan', value: quota?.note, span: 4 })}</div><p style="margin-top:14px"><button class="btn btn-quiet">Simpan Saldo</button></p>`)}</form>`}
       ${section('Dokumen', 'Kontrak, KTP, ijazah, dan lainnya. Hanya HR dan karyawan ini yang bisa membukanya.', html`
-        ${documents.length > 0 && html`<div class="list" style="margin-bottom:14px">${documents.map((x) => html`<div class="row"><span class="row-icon">${icon('file')}</span><button type="button" class="row-main link" style="text-align:left;text-decoration:none" data-do="buka" data-path="${x.path}"><b>${x.name}</b><small>${dateShort(x.created_at.slice(0, 10))}, ${fileSize(x.size_bytes)}</small></button><button type="button" class="icon-btn" data-do="hapusDokumen" data-id="${x.id}" data-path="${x.path}" data-name="${x.name}" aria-label="Hapus ${x.name}">${icon('trash')}</button></div>`)}</div>`}
-        <label class="upload">${icon('upload')}<span><b>Unggah Dokumen</b><small class="muted">Foto atau PDF, maksimal 5 MB.</small></span><input type="file" accept="${ACCEPT}" data-change="unggah"></label>`)}
-      ${section('Absensi 3 Minggu Terakhir', '', recent.length ? html`<div class="list">${recent.map((r) => dayRow(r.work_date, r))}</div>` : html`<p class="muted">Belum ada catatan.</p>`)}`;
+        ${documents.length > 0 && html`<div class="list" style="margin-bottom:1.4rem">${documents.map((x) => html`<div class="row"><span class="row-icon">${icon('file')}</span><button type="button" class="row-main link" style="text-align:left;text-decoration:none" data-do="buka" data-path="${x.path}"><b>${x.name}</b><small>${dateShort(x.created_at.slice(0, 10))}, ${fileSize(x.size_bytes)}</small></button><button type="button" class="icon-btn" data-do="hapusDokumen" data-id="${x.id}" data-path="${x.path}" data-name="${x.name}" aria-label="Hapus ${x.name}">${icon('trash')}</button></div>`)}</div>`}
+        <label class="upload">${icon('upload')}<span><b>Unggah Dokumen</b><small class="muted">Foto atau PDF, maksimal 5 MB.</small></span><input type="file" accept="${ACCEPT}" data-change="unggah"></label>`)}`, html`
+      ${balance && panel('Saldo Cuti', html`
+        <div class="stepper" style="margin-bottom:1.4rem"><button type="button" class="icon-btn" data-do="tahun" data-value="-1" aria-label="Tahun Sebelumnya">${icon('left')}</button><b style="padding:0 .8rem">${state.year}</b><button type="button" class="icon-btn" data-do="tahun" data-value="1" aria-label="Tahun Berikutnya">${icon('right')}</button></div>
+        ${balanceView(balance, { self: false })}
+        <form data-do="saldo" class="stack" style="margin-top:1.8rem" novalidate><div class="grid">
+          ${field({ name: 'quota', type: 'number', label: 'Hak Cuti', value: quota?.quota ?? e.leave_quota, min: 0, max: 60, suffix: 'hari', span: 6, required: true, help: 'Jatah cuti untuk tahun ini saja. Isi penuh walau hak cutinya belum mulai, karena aplikasi menahannya sampai tanggalnya.' })}
+          ${field({ name: 'adjustment', type: 'number', label: 'Penyesuaian', value: balance.adjustment, min: -60, max: 60, suffix: 'hari', span: 6, required: true, help: 'Angka positif menambah saldo, misalnya sisa cuti tahun lalu. Angka negatif mengurangi, misalnya cuti yang sudah diambil sebelum memakai aplikasi.' })}</div>
+          ${field({ name: 'note', label: 'Catatan', value: quota?.note })}<p><button class="btn btn-quiet btn-sm">Simpan Saldo</button></p></form>`)}
+      ${panel('Absensi 3 Minggu Terakhir', recent.length ? html`<div class="list">${recent.map((r) => dayLine(r))}</div>` : html`<p>Belum ada catatan.</p>`)}`);
   },
 
   actions: {
@@ -90,7 +91,7 @@ export default {
     async hapusDokumen(el, ctx) {
       if (!await confirmDialog({ title: 'Hapus Dokumen?', body: `${el.dataset.name} akan dihapus permanen.`, yes: 'Hapus', danger: true })) return;
       await run(db.from('employee_documents').delete().eq('id', el.dataset.id));
-      await removeFile(el.dataset.path);
+      await removeFiles([el.dataset.path]);
       toast('Dokumen dihapus.');
       await ctx.reload();
     },
@@ -139,3 +140,6 @@ async function showCode(employee, create) {
     }),
   });
 }
+
+/** Satu hari absensi untuk panel yang sempit */
+const dayLine = (r) => html`<div class="row"><span class="row-main"><b>${dayMonth(r.work_date)}</b><small>${r.clock_in ? `${timeOf(r.clock_in)} - ${timeOf(r.clock_out)}` : r.notes}</small></span><span class="row-tags">${attendancePill(r, app.leaveTypes)}</span></div>`;

@@ -8,7 +8,7 @@ import { STATUS } from '../domain/status.js';
 const WHO = 'employee:employees!employee_id(id, full_name, employee_no, role, department:departments(name))';
 const COMMON = `id, employee_id, status, reason, decided_by, decided_at, decision_note, created_at, ${WHO}, decider:employees!decided_by(full_name)`;
 const SOURCES = {
-  leave: { table: 'leave_requests', columns: `${COMMON}, leave_type, start_date, end_date, half_day_off, days, attachment_path`, date: 'start_date' },
+  leave: { table: 'leave_requests', columns: `${COMMON}, leave_type, start_date, end_date, half_day_off, days, attachment_path, is_advance`, date: 'start_date' },
   overtime: { table: 'overtime_requests', columns: `${COMMON}, work_date, start_time, end_time, break_minutes, hours, day_type, period_id`, date: 'work_date' },
   correction: { table: 'attendance_corrections', columns: `${COMMON}, work_date, clock_in, clock_out`, date: 'work_date' },
 };
@@ -21,8 +21,8 @@ function shape(kind, row) {
     const type = app.leaveTypes.get(row.leave_type);
     return {
       ...common,
-      title: type?.name ?? row.leave_type,
-      icon: ICONS[type?.attendance_status] ?? 'request',
+      title: row.is_advance ? 'Pinjam Cuti' : type?.name ?? row.leave_type,
+      icon: row.is_advance ? 'borrow' : ICONS[type?.attendance_status] ?? 'request',
       tone: STATUS[type?.attendance_status]?.tone ?? 'netral',
       when: dateRange(row.start_date, row.end_date),
       amount: row.half_day_off ? `Tidak masuk ${row.half_day_off}` : `${decimal(row.days)} hari`,
@@ -67,8 +67,13 @@ export async function pendingForMe() {
 export const decidedRequests = () => gather((q) => q.in('status', ['approved', 'rejected']).order('decided_at', { ascending: false }).limit(100))
   .then((rows) => rows.sort((a, b) => (b.decided_at ?? '').localeCompare(a.decided_at ?? '')));
 
+/** Pinjam cuti hanya diputuskan HR */
 export const canDecide = (row) => app.me.role === 'admin'
-  || (app.me.role === 'manager' && app.settings.manager_can_approve && row.employee_id !== app.me.id && row.employee?.role === 'employee');
+  || (app.me.role === 'manager' && app.settings.manager_can_approve && !row.is_advance && row.employee_id !== app.me.id && row.employee?.role === 'employee');
+
+/** Cuti dan izin yang disetujui pada rentang tanggal, untuk melihat siapa saja yang tidak masuk */
+export const awayBetween = async (from, to) => (await run(db.from('leave_requests').select(SOURCES.leave.columns)
+  .eq('status', 'approved').lte('start_date', to).gte('end_date', from).order('start_date').limit(200))).map((row) => shape('leave', row));
 
 export async function getRequest(kind, id) {
   const source = SOURCES[kind];

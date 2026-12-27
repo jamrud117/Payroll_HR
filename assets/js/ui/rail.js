@@ -51,7 +51,7 @@ function stack(day, dots) {
     const column = Math.round(dot.minute / 5);
     const level = columns.get(column) ?? 0;
     columns.set(column, level + 1);
-    return html`<i class="${dot.late && 'late'}" style="--x:${x(column * 5)}%;--y:${Math.min(level, 3) * 10 + 4}px" title="${dot.label}"></i>`;
+    return html`<i class="${dot.late && 'late'}" style="--x:${x(column * 5)}%;--y:${Math.min(level, 3) + .4}rem" title="${dot.label}"></i>`;
   });
 }
 

@@ -25,7 +25,20 @@ export const ROLE = { admin: 'HR', manager: 'Atasan', employee: 'Karyawan' };
 /** Keterangan di bawah nama: departemen, atau jabatan bila departemennya belum diisi */
 export const unitOf = ({ department, position, role }) => department || position || ROLE[role];
 export const EMPLOYMENT = { tetap: 'Tetap', kontrak: 'Kontrak', magang: 'Magang', harian: 'Harian' };
+export const POST_CATEGORY = { libur: 'Libur', peraturan: 'Peraturan', acara: 'Acara', umum: 'Umum' };
+export const POST_STATUS = {
+  pending: { label: 'Menunggu HR', tone: 'tunggu' },
+  published: { label: 'Tampil', tone: 'hadir' },
+  rejected: { label: 'Ditolak', tone: 'alfa' },
+};
 export const HOLIDAY_KIND = { nasional: 'Libur Nasional', cuti_bersama: 'Cuti Bersama', perusahaan: 'Libur Perusahaan' };
+/** Cuti bersama belum tentu libur; HR memilih per tanggal */
+export const HOLIDAY_RULE = {
+  libur: { label: 'Libur', is_off: true, uses_quota: false },
+  potong: { label: 'Libur, Potong Cuti', is_off: true, uses_quota: true },
+  masuk: { label: 'Tetap Masuk', is_off: false, uses_quota: false },
+};
+export const holidayRule = (h) => (!h.is_off ? 'masuk' : h.uses_quota ? 'potong' : 'libur');
 export const PERIOD_STATUS = {
   draft: { label: 'Draf', tone: 'tunggu' },
   final: { label: 'Ditutup', tone: 'izin' },

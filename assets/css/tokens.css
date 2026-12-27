@@ -1,4 +1,5 @@
 /* Token desain. Semua warna, ukuran, dan jarak aplikasi berasal dari sini.
+   Ukuran memakai rem: 1rem = 10px, dan membesar sendiri di monitor besar (lihat base.css).
    Prinsip: warna hanya dipakai untuk arti (status dan waktu), bukan hiasan.
    Kuning (--needle) selalu berarti "sekarang". */
 
@@ -19,6 +20,7 @@
   --ink-3: #5f6f78;
   --steel: #eef1f2;
   --steel-2: #e2e7e9;
+  --tint: #f7f9f9;
   --paper: #ffffff;
   --line: #dce2e5;
   --line-2: #c2cbd0;
@@ -26,7 +28,6 @@
   /* Waktu */
   --needle: #ffc21a;
   --water: #35b1cf;
-  --lunch: #8fa0a8;
 
   /* Status: -s untuk batang dan titik, -t untuk teks, -b untuk latar */
   --hadir-s: #1f8a5b;    --hadir-t: #14653f;    --hadir-b: #e2f2e9;
@@ -42,10 +43,14 @@
   --focus: #0b6fb8;
 
   --font: "Archivo", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
-  --r-1: 4px;
-  --r-2: 6px;
-  --r-3: 10px;
+  --r-1: .4rem;
+  --r-2: .6rem;
+  --r-3: 1rem;
   --shadow-pop: 0 1px 2px rgb(22 36 44 / .08), 0 12px 32px -8px rgb(22 36 44 / .28);
-  --nav-w: 232px;
+  --nav-w: 23.2rem;
+  --page-x: 3.6rem;
+  --page-y: 3rem;
   --ease: cubic-bezier(.2, .7, .3, 1);
 }
+@media (max-width: 1023px) { :root { --page-x: 2.8rem; --page-y: 2.4rem; } }
+@media (max-width: 760px) { :root { --page-x: 1.6rem; --page-y: 2rem; } }

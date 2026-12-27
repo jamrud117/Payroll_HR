@@ -9,7 +9,7 @@ import { calculatePeriod, listPeriods, openPeriod } from '../services/payroll.js
 import { openDialog } from '../ui/dialog.js';
 import { field } from '../ui/form.js';
 import { icon } from '../ui/icon.js';
-import { empty, pageHead, pill } from '../ui/parts.js';
+import { board, empty, pageHead, panel, pill } from '../ui/parts.js';
 import { setValue } from '../ui/pick.js';
 import { toast } from '../ui/toast.js';
 
@@ -20,13 +20,19 @@ export default {
 
   load: async () => ({ periods: await listPeriods() }),
 
-  view: ({ periods }) => html`
+  view: ({ periods }) => board(html`
     ${pageHead('Penggajian', { note: 'Gaji dihitung dari absensi, lembur yang disetujui, dan data gaji karyawan.', actions: html`<button class="btn" data-do="buka">${icon('plus')}Buka Periode</button>` })}
-    ${periods.length ? html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Periode</th><th>Tanggal</th><th class="num">Karyawan</th><th class="num">Pendapatan</th><th class="num">Gaji Bersih</th><th>Status</th></tr></thead>
+    ${periods.length ? html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Periode</th><th class="medium-only">Tanggal</th><th class="num">Karyawan</th><th class="num">Pendapatan</th><th class="num">Potongan</th><th class="num">Gaji Bersih</th><th>Status</th></tr></thead>
       <tbody>${periods.map((p) => html`<tr data-href="#/penggajian/${p.id}"><td><a class="strong" href="#/penggajian/${p.id}" style="text-decoration:none">${monthLong(p.period_month)}</a></td>
-        <td class="desktop-only nowrap">${dateRange(p.start_date, p.end_date)}</td><td class="num desktop-only">${p.payslips.length}</td><td class="num desktop-only">${rupiah(total(p.payslips, 'gross'))}</td>
+        <td class="medium-only nowrap">${dateRange(p.start_date, p.end_date)}</td><td class="num desktop-only">${p.payslips.length}</td><td class="num desktop-only">${rupiah(total(p.payslips, 'gross'))}</td><td class="num desktop-only">${rupiah(total(p.payslips, 'gross') - total(p.payslips, 'net'))}</td>
         <td class="num strong wide" data-label="Gaji Bersih">${rupiah(total(p.payslips, 'net'))}</td><td class="up">${pill(PERIOD_STATUS[p.status].label, PERIOD_STATUS[p.status].tone)}${p.status === 'paid' && html`<small class="desktop-only">${dateShort(p.pay_date)}</small>`}</td></tr>`)}</tbody></table></div>`
-    : empty('Belum Ada Periode Gaji', 'Buka periode untuk menghitung gaji semua karyawan sekaligus.', { name: 'payroll' })}`,
+    : empty('Belum Ada Periode Gaji', 'Buka periode untuk menghitung gaji semua karyawan sekaligus.', { name: 'payroll' })}`, html`
+    ${yearly(periods)}
+    ${panel('Urutannya', html`<ol class="tips is-steps"><li><b>Buka Periode.</b> Gaji semua karyawan langsung dihitung.</li><li><b>Periksa.</b> Bereskan pengajuan yang menunggu dan hari tanpa catatan, lalu ubah komponen bila perlu.</li><li><b>Tutup Periode.</b> Slip terbit untuk karyawan.</li><li><b>Tandai Dibayar</b> setelah transfer selesai.</li></ol>`, ['#/panduan', 'Panduan'])}
+    ${panel('Aturan Yang Dipakai', html`<div class="list">
+      <div class="row"><span class="row-main">Tutup Buku</span><b>${app.settings.payroll_policy.cutoff_day ? `Tanggal ${app.settings.payroll_policy.cutoff_day}` : 'Akhir Bulan'}</b></div>
+      <div class="row"><span class="row-main">PPh 21</span><b>${app.settings.payroll_policy.tax_method === 'ter' ? 'Otomatis' : 'Manual'}</b></div>
+      <div class="row"><span class="row-main">Lembur Hari Libur</span><b>${app.settings.payroll_policy.overtime_holiday === 'tiered' ? 'Berjenjang' : '2 Kali'}</b></div></div>`, ['#/pengaturan/penggajian', 'Atur'])}`, 'late'),
 
   actions: {
     async buka(el, ctx) {
@@ -72,6 +78,15 @@ export default {
     },
   },
 };
+
+/** Jumlah gaji tahun terakhir yang ada periodenya */
+function yearly(periods) {
+  if (!periods.length) return '';
+  const year = periods[0].period_month.slice(0, 4);
+  const rows = periods.filter((p) => p.period_month.startsWith(year));
+  const sum = (key) => rows.reduce((t, p) => t + total(p.payslips, key), 0);
+  return panel(`Sepanjang ${year}`, html`<p class="figure">${rupiah(sum('net'))}</p><p>Gaji bersih dari ${rows.length} periode. Sebelum potongan ${rupiah(sum('gross'))}.</p>`);
+}
 
 function lastWorkday(month) {
   let date = monthEnd(month);

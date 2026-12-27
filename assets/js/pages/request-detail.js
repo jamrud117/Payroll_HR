@@ -1,14 +1,15 @@
 import { html } from '../core/dom.js';
 import { today } from '../core/clock.js';
-import { dateLong, dateTime, decimal, timeOf } from '../core/format.js';
+import { dateLong, dateShort, dateTime, decimal, timeOf } from '../core/format.js';
 import { app, isAdmin } from '../core/store.js';
 import { attendanceOf } from '../services/attendance.js';
 import { leaveBalances } from '../services/employees.js';
 import { openFile } from '../services/files.js';
-import { cancelRequest, canDecide, decide, getRequest } from '../services/requests.js';
+import { awayBetween, cancelRequest, canDecide, decide, getRequest, myRequests } from '../services/requests.js';
 import { askDialog, confirmDialog } from '../ui/dialog.js';
 import { icon } from '../ui/icon.js';
-import { empty, notice, pageHead, pairs, person, requestPill } from '../ui/parts.js';
+import { balanceView, isEntitled } from '../ui/leave-balance.js';
+import { board, empty, notice, pageHead, pairs, panel, person, pill, requestPill } from '../ui/parts.js';
 import { toast } from '../ui/toast.js';
 
 const canCancel = (r) => {
@@ -24,39 +25,42 @@ export default {
   async load({ params }) {
     const row = await getRequest(params.kind, params.id);
     if (!row) return {};
+    const mine = row.employee_id === app.me.id;
     const deciding = row.status === 'pending' && canDecide(row);
-    const [records, balances] = await Promise.all([
+    const [records, balances, away, others] = await Promise.all([
       deciding && row.kind !== 'leave' ? attendanceOf(row.employee_id, row.work_date, row.work_date) : [],
-      deciding && row.kind === 'leave' && app.leaveTypes.get(row.leave_type)?.uses_quota ? leaveBalances(+row.start_date.slice(0, 4), row.employee_id) : [],
+      row.kind === 'leave' && app.leaveTypes.get(row.leave_type)?.uses_quota ? leaveBalances(+row.start_date.slice(0, 4), row.employee_id) : [],
+      deciding && row.kind === 'leave' ? awayBetween(row.start_date, row.end_date) : [],
+      mine ? myRequests() : [],
     ]);
-    return { row, deciding, record: records[0], balance: balances[0] };
+    return { row, deciding, record: records[0], balance: balances[0], away: away.filter((a) => a.employee_id !== row.employee_id), others: others.filter((o) => o.id !== row.id) };
   },
 
-  view({ row: r, deciding, record, balance }) {
+  view({ row: r, deciding, record, balance, away, others }) {
     if (!r) return empty('Pengajuan Tidak Ditemukan', 'Mungkin sudah dihapus, atau Anda tidak punya akses untuk melihatnya.', { name: 'request', action: html`<a class="btn btn-quiet" href="#/pengajuan">Ke Pengajuan Saya</a>` });
     const mine = r.employee_id === app.me.id;
     const back = mine ? ['#/pengajuan', 'Pengajuan'] : ['#/persetujuan', 'Persetujuan'];
-    return html`
+    const first = r.employee.full_name.split(' ')[0];
+    return board(html`
       ${pageHead(r.title, { back })}
-      <div class="form-narrow">
-        <div class="row" style="padding-top:0;margin-bottom:22px"><span class="row-main">${person(r.employee, { note: [r.employee.employee_no, r.department].filter(Boolean).join(', ') })}</span>${requestPill(r.status)}</div>
-        ${pairs([
-          ...detail(r),
-          ['Diajukan', dateTime(r.created_at)],
-        ])}
-        <section class="section"><h2>${r.kind === 'overtime' ? 'Pekerjaan' : 'Alasan'}</h2><p style="margin-top:6px;white-space:pre-line">${r.reason}</p>
-          ${r.attachment_path && html`<p style="margin-top:14px"><button class="btn btn-quiet btn-sm" data-do="lampiran">${icon('paperclip')}Buka Lampiran</button></p>`}</section>
-        ${deciding && (record || balance || r.kind !== 'leave') && html`<div style="margin-top:22px">${notice(
-          balance ? `Sisa cuti ${r.employee.full_name} ${balance.remaining} hari, belum dikurangi pengajuan ini.`
-            : record?.clock_in ? `Absen tercatat hari itu: masuk ${timeOf(record.clock_in)}, pulang ${record.clock_out ? timeOf(record.clock_out) : 'belum ada'}.`
-              : 'Belum ada jam absen pada tanggal itu.', { name: 'clock' })}</div>`}
-        ${r.decided_at && html`<section class="section"><h2>${r.status === 'rejected' ? 'Ditolak' : 'Disetujui'}</h2><p class="muted" style="margin-top:6px">${r.decider?.full_name ?? 'HR'}, ${dateTime(r.decided_at)}</p>${r.decision_note && html`<p style="margin-top:6px">${r.decision_note}</p>`}</section>`}
-        ${r.period_id && html`<div style="margin-top:22px">${notice('Lembur ini sudah masuk slip gaji yang ditutup.', { name: 'lock' })}</div>`}
-        <div class="form-foot">
-          ${canCancel(r) && html`<button class="btn btn-danger" data-do="batalkan">Batalkan Pengajuan</button>`}
-          ${deciding && html`<span class="grow"></span><button class="btn btn-quiet" data-do="tolak">Tolak</button><button class="btn" data-do="setujui">Setujui</button>`}
-        </div>
-      </div>`;
+      <div class="row" style="padding-top:0;margin-bottom:2.2rem"><span class="row-main">${person(r.employee, { note: [r.employee.employee_no, r.department].filter(Boolean).join(', ') })}</span>${requestPill(r.status)}</div>
+      ${pairs([...detail(r), ['Diajukan', dateTime(r.created_at)]])}
+      <section class="section"><h2>${r.kind === 'overtime' ? 'Pekerjaan' : 'Alasan'}</h2><p style="margin-top:.6rem;white-space:pre-line">${r.reason}</p>
+        ${r.attachment_path && html`<p style="margin-top:1.4rem"><button class="btn btn-quiet btn-sm" data-do="lampiran">${icon('paperclip')}Buka Lampiran</button></p>`}</section>
+      ${r.is_advance && balance && html`<div style="margin-top:2.2rem">${notice(`Hak cuti ${mine ? 'Anda' : first} mulai ${dateShort(balance.eligible_from)}. Hari yang dipinjam dipotong dari jatah tahun ${balance.eligible_from.slice(0, 4)}${r.status === 'pending' && !isAdmin() ? ', dan HR yang memutuskan pengajuan ini' : ''}.`, { name: 'borrow' })}</div>`}
+      ${deciding && r.kind !== 'leave' && html`<div style="margin-top:2.2rem">${notice(record?.clock_in ? `Absen tercatat hari itu: masuk ${timeOf(record.clock_in)}, pulang ${record.clock_out ? timeOf(record.clock_out) : 'belum ada'}.` : 'Belum ada jam absen pada tanggal itu.', { name: 'clock' })}</div>`}
+      ${r.decided_at && html`<section class="section"><h2>${r.status === 'rejected' ? 'Ditolak' : 'Disetujui'}</h2><p class="muted" style="margin-top:.6rem">${r.decider?.full_name ?? 'HR'}, ${dateTime(r.decided_at)}</p>${r.decision_note && html`<p style="margin-top:.6rem">${r.decision_note}</p>`}</section>`}
+      ${r.period_id && html`<div style="margin-top:2.2rem">${notice('Lembur ini sudah masuk slip gaji yang ditutup.', { name: 'lock' })}</div>`}
+      <div class="form-foot">
+        ${canCancel(r) && html`<button class="btn btn-danger" data-do="batalkan">Batalkan Pengajuan</button>`}
+        ${deciding && html`<span class="grow"></span><button class="btn btn-quiet" data-do="tolak">Tolak</button><button class="btn" data-do="setujui">Setujui</button>`}
+      </div>`, html`
+      ${balance && panel(`Cuti Tahunan${mine ? '' : ` ${first}`} ${r.start_date.slice(0, 4)}`, html`${balanceView(balance, { self: mine })}${deciding && isEntitled(balance) && html`<p class="hint">Pengajuan ini terhitung di bagian yang menunggu.</p>`}`)}
+      ${deciding && r.kind === 'leave' && panel('Tidak Masuk Di Tanggal Yang Sama', away.length
+        ? html`<div class="list">${away.slice(0, 8).map((a) => html`<a class="row" href="${a.link}"><span class="row-main"><b>${a.employee.full_name}</b><small>${[a.department, a.when].filter(Boolean).join(', ')}</small></span>${pill(a.title, a.tone)}</a>`)}</div>`
+        : html`<p>Belum ada karyawan lain yang izin atau cuti pada tanggal ini.</p>`)}
+      ${others.length > 0 && panel('Pengajuan Lain', html`<div class="list">${others.slice(0, 5).map((o) => html`<a class="row" href="${o.link}"><span class="row-main"><b>${o.title}</b><small>${o.when}, ${o.amount}</small></span>${requestPill(o.status)}</a>`)}</div>`, ['#/pengajuan', 'Lihat Semua'])}
+      ${panel('Setelah Disetujui', html`<p>${AFTER[r.kind]}</p>`)}`, 'form');
   },
 
   actions: {
@@ -81,6 +85,12 @@ export default {
       go('/persetujuan');
     },
   },
+};
+
+const AFTER = {
+  leave: 'Tanggalnya langsung tercatat di absensi. Sebelum tanggalnya tiba, pengajuan masih bisa dibatalkan sendiri. Sesudah itu lewat HR.',
+  overtime: 'Jamnya dibayar di gaji periode yang sedang berjalan, lalu terkunci begitu slipnya terbit.',
+  correction: 'Jam di absensi langsung berubah, dan telat atau pulang cepatnya dihitung ulang.',
 };
 
 function detail(r) {

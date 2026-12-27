@@ -4,8 +4,11 @@ import { dateShort } from '../core/format.js';
 import { app } from '../core/store.js';
 import { leaveBalances } from '../services/employees.js';
 import { myRequests } from '../services/requests.js';
+import { agendaPanel } from '../ui/agenda.js';
 import { icon } from '../ui/icon.js';
-import { empty, pageHead, requestPill, stat } from '../ui/parts.js';
+import { balanceView } from '../ui/leave-balance.js';
+import { board, empty, pageHead, panel, requestPill } from '../ui/parts.js';
+import { commonTypes } from './request-types.js';
 
 const TABS = [['', 'Semua'], ['pending', 'Menunggu'], ['approved', 'Disetujui'], ['selesai', 'Ditolak Dan Batal']];
 const inTab = (row, tab) => !tab || row.status === tab || (tab === 'selesai' && ['rejected', 'cancelled'].includes(row.status));
@@ -21,20 +24,18 @@ export default {
   view({ rows, balance }, { query }) {
     const tab = query.status ?? '';
     const list = rows.filter((r) => inTab(r, tab));
-    return html`
+    const waiting = rows.filter((r) => r.status === 'pending').length;
+    return board(html`
       ${pageHead('Pengajuan', { note: 'Cuti, izin, sakit, lembur, dan koreksi absen Anda.', actions: html`<a class="btn" href="#/pengajuan/baru">${icon('plus')}Buat Pengajuan</a>` })}
-      <dl class="stats" style="margin-bottom:24px">
-        ${stat('Sisa Cuti Tahunan', balance.remaining, { unit: `dari ${balance.quota + balance.adjustment} hari` })}
-        ${stat('Sudah Dipakai', balance.used, { unit: 'hari' })}
-        ${+balance.pending > 0 && stat('Menunggu Persetujuan', +balance.pending, { unit: 'hari' })}
-      </dl>
-      <div class="tabs" role="group" aria-label="Saring Status">${TABS.map(([key, label]) => html`<button type="button" data-do="saring" data-value="${key}" aria-pressed="${key === tab}">${label}${key === 'pending' && html` <span class="muted">${rows.filter((r) => r.status === 'pending').length || ''}</span>`}</button>`)}</div>
-      ${list.length ? html`<div class="list" style="border-top:0">${list.map((r) => html`<a class="row" href="${r.link}">
-          <span class="row-icon">${icon(r.icon)}</span>
-          <span class="row-main"><b>${r.title}</b><small>${r.when}, ${r.amount}</small></span>
-          <span class="muted nowrap desktop-only">Diajukan ${dateShort(r.created_at.slice(0, 10))}</span>
-          ${requestPill(r.status)}${icon('right')}</a>`)}</div>`
-        : empty(tab ? 'Tidak Ada Di Sini' : 'Belum Ada Pengajuan', tab ? 'Tidak ada pengajuan dengan status ini.' : 'Ajukan cuti, izin, sakit, atau lembur. Statusnya bisa dipantau di halaman ini.', { name: 'request' })}`;
+      <div class="tabs" role="group" aria-label="Saring Status">${TABS.map(([key, label]) => html`<button type="button" data-do="saring" data-value="${key}" aria-pressed="${key === tab}">${label}${key === 'pending' && waiting > 0 && html`<span class="count">${waiting}</span>`}</button>`)}</div>
+      ${list.length ? html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Pengajuan</th><th>Tanggal</th><th>Lama</th><th>Diajukan</th><th>Diputuskan</th><th>Status</th></tr></thead>
+        <tbody>${list.map((r) => html`<tr data-href="${r.link}"><td><span class="person"><span class="row-icon">${icon(r.icon)}</span><a href="${r.link}" class="strong" style="text-decoration:none">${r.title}</a></span></td>
+          <td class="nowrap wide">${r.when}<span class="phone-only">, ${r.amount}</span></td><td class="desktop-only">${r.amount}</td><td class="nowrap desktop-only">${dateShort(r.created_at.slice(0, 10))}</td>
+          <td class="desktop-only">${r.decided_at ? html`${r.decider?.full_name ?? 'HR'}<small>${dateShort(r.decided_at.slice(0, 10))}</small>` : html`<span class="muted">-</span>`}</td><td class="up">${requestPill(r.status)}</td></tr>`)}</tbody></table></div>`
+        : tab ? empty('Tidak Ada Di Sini', 'Tidak ada pengajuan dengan status ini.', { name: 'request' })
+        : html`<section class="section"><div class="section-head"><div><h2>Belum Ada Pengajuan</h2><p>Setelah dikirim, statusnya bisa dipantau di halaman ini. Mulai dari salah satu ini.</p></div></div>${commonTypes()}</section>`}`, html`
+      ${panel('Cuti Tahunan', balanceView(balance))}
+      ${agendaPanel(5)}`);
   },
 
   actions: {

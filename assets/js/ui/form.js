@@ -54,10 +54,10 @@ export const optionList = (options, value) => options.map((option) => {
   return html`<option value="${key}" ${String(key) === String(value ?? '') && 'selected'}>${text}</option>`;
 });
 
-export function textarea({ name, value = '', required, placeholder, maxlength = 1000, input, ...rest }) {
+export function textarea({ name, value = '', required, placeholder, maxlength = 1000, rows, input, ...rest }) {
   return wrap({
     ...rest,
-    control: (id) => html`<textarea class="input" id="${id}" name="${name}" maxlength="${maxlength}" aria-describedby="${id}-e" ${required && 'required'} ${placeholder && html`placeholder="${placeholder}"`} ${input && html`data-input="${input}"`}>${value}</textarea>`,
+    control: (id) => html`<textarea class="input" id="${id}" name="${name}" maxlength="${maxlength}" aria-describedby="${id}-e" ${rows && html`rows="${rows}"`} ${required && 'required'} ${placeholder && html`placeholder="${placeholder}"`} ${input && html`data-input="${input}"`}>${value}</textarea>`,
   });
 }
 
@@ -65,7 +65,7 @@ export function password({ name, label, autocomplete = 'new-password', ...rest }
   return wrap({
     ...rest,
     label,
-    control: (id) => html`<div class="input-suffix"><div class="input-wrap" style="flex:1"><input class="input" style="padding-left:12px;padding-right:44px" id="${id}" name="${name}" type="password" autocomplete="${autocomplete}" required aria-describedby="${id}-e"><button type="button" class="icon-btn" data-peek aria-label="Tampilkan Password">${icon('eye')}</button></div></div>`,
+    control: (id) => html`<div class="input-suffix"><div class="input-wrap" style="flex:1"><input class="input" style="padding-left:1.2rem;padding-right:4.4rem" id="${id}" name="${name}" type="password" autocomplete="${autocomplete}" required aria-describedby="${id}-e"><button type="button" class="icon-btn" data-peek aria-label="Tampilkan Password">${icon('eye')}</button></div></div>`,
   });
 }
 
@@ -74,7 +74,7 @@ export const checkbox = ({ name, label, note, checked, value = 'ya', change }) =
 export function toggle({ name, label, checked, help, change }) {
   // `for` wajib ada: tanpa itu label menunjuk ke tombol "?" di dalamnya, bukan ke sakelarnya
   const id = `f${++sequence}`;
-  return html`<label class="switch" for="${id}"><span style="display:flex;align-items:center;gap:7px">${label}${help && helpButton(help)}</span><input type="checkbox" role="switch" id="${id}" name="${name}" value="ya" ${checked && 'checked'} ${change && html`data-change="${change}"`}></label>`;
+  return html`<label class="switch" for="${id}"><span style="display:flex;align-items:center;gap:.7rem">${label}${help && helpButton(help)}</span><input type="checkbox" role="switch" id="${id}" name="${name}" value="ya" ${checked && 'checked'} ${change && html`data-change="${change}"`}></label>`;
 }
 
 export const section = (title, note, content) => html`<section class="form-section"><header><h2>${title}</h2>${note && html`<p>${note}</p>`}</header><div>${content}</div></section>`;

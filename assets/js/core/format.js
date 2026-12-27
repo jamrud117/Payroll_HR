@@ -1,7 +1,7 @@
 // Penulisan angka, uang, tanggal, dan jam ala Indonesia
 
 import { asDate } from './date.js';
-import { timezone } from './clock.js';
+import { now, timezone } from './clock.js';
 
 const intl = (options) => new Intl.DateTimeFormat('id-ID', { timeZone: 'UTC', ...options });
 const LONG = intl({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -40,6 +40,14 @@ export function dateTime(timestamp) {
   if (!timestamp) return '-';
   const date = new Date(timestamp).toLocaleDateString('id-ID', { timeZone: timezone(), day: 'numeric', month: 'short', year: 'numeric' });
   return `${date}, ${timeOf(timestamp)}`;
+}
+
+/** Untuk tulisan dan komentar: 'Baru Saja', '5 menit lalu', '3 jam lalu', lalu tanggalnya */
+export function ago(timestamp) {
+  const minutes = Math.floor((now() - new Date(timestamp)) / 60000);
+  if (minutes < 1) return 'Baru saja';
+  if (minutes < 60) return `${minutes} menit lalu`;
+  return minutes < 1440 ? `${Math.floor(minutes / 60)} jam lalu` : dateTime(timestamp);
 }
 
 /** 150 menit menjadi '2 jam 30 menit' */
