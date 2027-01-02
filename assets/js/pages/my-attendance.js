@@ -2,21 +2,22 @@ import { html } from '../core/dom.js';
 import { thisMonth, today } from '../core/clock.js';
 import { eachDay, monthEnd, monthStart } from '../core/date.js';
 import { dayMonth, duration, monthLong, number, timeOf } from '../core/format.js';
-import { app, holidayOn, isWorkday, scheduleOn } from '../core/store.js';
-import { STATUS } from '../domain/status.js';
+import { app, holidayOn, isWorkday, scheduleOn, specialOn } from '../core/store.js';
+import { DAY_EFFECT, STATUS } from '../domain/status.js';
 import { groupDays, span } from '../domain/workday.js';
-import { attendanceOf, summaryOfMe } from '../services/attendance.js';
+import { attendanceOf, summaryOf } from '../services/attendance.js';
 import { calendar } from '../ui/calendar.js';
 import { icon } from '../ui/icon.js';
 import { attendancePill, board, empty, monthStepper, pageHead, panel, pill, stat } from '../ui/parts.js';
 import { miniRail } from '../ui/rail.js';
+import { recorder } from '../ui/trail.js';
 
 export default {
   tables: ['attendance'],
 
   async load({ query }) {
     const month = query.bulan || thisMonth();
-    const [rows, summary] = await Promise.all([attendanceOf(app.me.id, monthStart(month), monthEnd(month)), summaryOfMe(monthStart(month), monthEnd(month))]);
+    const [rows, summary] = await Promise.all([attendanceOf(app.me.id, monthStart(month), monthEnd(month)), summaryOf(app.me.id, monthStart(month), monthEnd(month))]);
     return { month, rows: new Map(rows.map((r) => [r.work_date, r])), summary };
   },
 
@@ -62,12 +63,13 @@ function dayRow(date, r) {
   const holiday = holidayOn(date);
   if (!r) {
     const past = date < today();
-    return html`<tr><td class="strong nowrap">${dayMonth(date)}</td><td class="wide muted">${holiday ? holiday.name : ''}</td><td></td><td></td>
-      <td class="up">${holiday ? pill('Libur') : past ? pill('Tanpa Catatan', 'alfa') : pill('Belum Absen')}</td>
+    const special = specialOn(date);
+    return html`<tr><td class="strong nowrap">${dayMonth(date)}</td><td class="wide muted">${(special ?? holiday)?.name}</td><td></td><td></td>
+      <td class="up">${holiday ? pill(special ? DAY_EFFECT[special.effect].short : 'Libur', special && special.effect !== 'libur' ? DAY_EFFECT[special.effect].tone : undefined) : past ? pill('Tanpa Catatan', 'alfa') : pill('Belum Absen')}</td>
       <td class="actions">${!holiday && past && html`<a class="link" href="#/pengajuan/baru/koreksi?tanggal=${date}">Koreksi</a>`}</td></tr>`;
   }
   const forgotten = r.clock_in && !r.clock_out && date < today();
-  return html`<tr><td class="strong nowrap">${dayMonth(date)}</td><td class="wide">${r.clock_in ? miniRail(r, { live: date === today() && !r.clock_out }) : r.notes && html`<span class="muted">${r.notes}</span>`}</td>
+  return html`<tr><td class="strong nowrap">${dayMonth(date)}</td><td class="wide">${r.clock_in ? miniRail(r, { live: date === today() && !r.clock_out }) : r.notes && html`<span class="muted">${r.notes}</span>`}${recorder(r)}</td>
     <td data-label="Masuk">${r.clock_in && timeOf(r.clock_in)}</td><td data-label="Pulang">${forgotten ? html`<a class="link" href="#/pengajuan/baru/koreksi?tanggal=${date}">Belum Ada</a>` : r.clock_in && timeOf(r.clock_out)}</td>
     <td class="up">${attendancePill(r, app.leaveTypes)}</td><td class="actions">${(r.late_minutes > 0 || r.early_leave_minutes > 0) && html`<a class="link" href="#/pengajuan/baru/koreksi?tanggal=${date}">Koreksi</a>`}</td></tr>`;
 }

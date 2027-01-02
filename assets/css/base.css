@@ -51,6 +51,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
 .icon-sm { width: 1.5rem; height: 1.5rem; }
 
 .muted { color: var(--ink-3); }
+.text-bad { color: var(--alfa-t); font-weight: 560; }
 .num { text-align: right; white-space: nowrap; }
 .nowrap { white-space: nowrap; }
 .strong { font-weight: 640; }
@@ -67,4 +68,7 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
 @container (min-width: 122rem) { td.roomy-only, th.roomy-only { display: table-cell !important; } }
 @media (max-width: 760px) { .desktop-only { display: none !important; } }
 @media (min-width: 761px) { .phone-only { display: none !important; } }
-.clip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* Tulisan pemakai: barisnya dipertahankan, dan kata yang sangat panjang tetap patah di dalam wadahnya */
+.free-text { white-space: pre-line; }
+.free-text, .page-head :is(h1, p), .tree, .picker-list, .trail, .toast, .pop-notes, dialog p { overflow-wrap: anywhere; }
+.clip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; }

@@ -46,7 +46,7 @@ export async function prepareUrls(paths) {
   const missing = paths.filter((path) => !knownUrl(path));
   if (!missing.length) return;
   const until = Date.now() + (LIFETIME - 300) * 1000;
-  const rows = await run(db.storage.from(BUCKET).createSignedUrls(missing, LIFETIME));
+  const rows = await run(db.storage.from(BUCKET).createSignedUrls(missing, LIFETIME), true);
   for (const { path, signedUrl: url } of rows) if (url) links.set(path, { url, until });
 }
 

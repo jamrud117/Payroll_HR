@@ -1,5 +1,5 @@
 -- ============================================================================
---  PeopleHub - Setup Database Supabase                            Versi skema 2
+--  PeopleHub - Setup Database Supabase                            Versi skema 3
 -- ----------------------------------------------------------------------------
 --  CARA PAKAI
 --   1. Buat project Supabase BARU khusus untuk PeopleHub.
@@ -10,8 +10,6 @@
 --   4. Catat KODE SETUP yang tampil di hasil, lalu buka aplikasinya.
 --
 --  Aman dijalankan ulang kapan saja: tabel dan data yang sudah ada tetap utuh.
---  Cara memperbarui database dari versi lama juga sama: tempel seluruh isi file
---  ini, lalu klik Run.
 -- ============================================================================
 
 
@@ -29,6 +27,8 @@ begin
     if exists (select 1 from auth.users) then
       raise exception 'Project Supabase ini sudah punya akun dari aplikasi lain. Buat project baru khusus PeopleHub, lalu jalankan file ini di sana.';
     end if;
+  elsif (select schema_version from app.meta) < 3 then
+    raise exception 'Database ini dibuat PeopleHub sebelum versi 1.2. Buat project baru, lalu jalankan file ini di sana.';
   end if;
 end
 $guard$;
@@ -44,8 +44,7 @@ grant usage on schema app to authenticated;
 create table if not exists app.meta (
   id              boolean primary key default true check (id),
   schema_version  integer not null,
-  setup_code_hash text,
-  installed_at    timestamptz not null default now()
+  setup_code_hash text
 );
 alter table app.meta enable row level security;
 
@@ -59,6 +58,11 @@ create table if not exists public.company_settings (
   id                       smallint primary key default 1 check (id = 1),
   company_name             text not null default 'PT Dynamic Design Indonesia' check (length(trim(company_name)) > 0),
   company_address          text not null default '',
+  -- Logo ada di bucket 'merek'. icon_path versi kotaknya untuk tab browser. logo_wide = logo memanjang yang sudah memuat nama.
+  app_name                 text not null default 'PeopleHub' check (length(trim(app_name)) between 1 and 40),
+  logo_path                text,
+  icon_path                text,
+  logo_wide                boolean not null default false,
   timezone                 text not null default 'Asia/Jakarta' check (timezone in ('Asia/Jakarta', 'Asia/Makassar', 'Asia/Jayapura')),
   late_tolerance_minutes   smallint not null default 0 check (late_tolerance_minutes between 0 and 120),
   geofence_enabled         boolean not null default false,
@@ -67,16 +71,16 @@ create table if not exists public.company_settings (
   geofence_radius_m        integer not null default 150 check (geofence_radius_m between 30 and 5000),
   annual_leave_quota       smallint not null default 12 check (annual_leave_quota between 0 and 60),
   leave_min_service_months smallint not null default 12 check (leave_min_service_months between 0 and 60),
-  manager_can_approve      boolean not null default true,
+  -- Hari yang boleh dipinjam karyawan yang belum punya hak cuti. 0 berarti pinjam cuti ditutup.
+  leave_advance_max        smallint not null default 12 check (leave_advance_max between 0 and 60),
   auto_mark_absent         boolean not null default false,
   auto_mark_since          date,
-  payroll_policy           jsonb not null default '{}'::jsonb check (jsonb_typeof(payroll_policy) = 'object'),
   updated_at               timestamptz not null default now(),
   constraint titik_kantor_terisi check (not geofence_enabled or (office_lat is not null and office_lng is not null))
 );
-comment on table public.company_settings is 'Pengaturan perusahaan: lokasi absen, cuti, dan kebijakan payroll. Jam kerja ada di work_schedules.';
--- Hari yang boleh dipinjam karyawan yang belum punya hak cuti. 0 berarti pinjam cuti ditutup.
-alter table public.company_settings add column if not exists leave_advance_max smallint not null default 12 check (leave_advance_max between 0 and 60);
+comment on table public.company_settings is 'Pengaturan perusahaan: nama, logo, lokasi absen, dan cuti. Jam kerja ada di work_schedules, aturan gaji di payroll_rules.';
+-- Sisa versi 1.1, sudah digantikan payroll_rules dan approval_flows
+alter table public.company_settings drop column if exists payroll_policy, drop column if exists manager_can_approve;
 
 -- Jadwal kerja ----------------------------------------------------------------
 --  Jadwal biasa  : end_date kosong. Berlaku sejak start_date sampai ada jadwal
@@ -112,13 +116,20 @@ create table if not exists public.work_hours (
   )
 );
 
--- Departemen -----------------------------------------------------------------
+-- Struktur organisasi --------------------------------------------------------
+--  Tiga tingkat: divisi (1), departemen (2), dan seksi (3). Seksi selalu di dalam departemen,
+--  departemen boleh berdiri sendiri. Karyawan ditempatkan di unit terbawahnya; departemen
+--  dan divisinya terbaca dari induk unit itu.
 create table if not exists public.departments (
   id         uuid primary key default gen_random_uuid(),
   name       text not null check (length(trim(name)) > 0),
+  level      smallint not null default 2 check (level between 1 and 3),
+  parent_id  uuid references public.departments (id),
   created_at timestamptz not null default now()
 );
-create unique index if not exists departments_name_key on public.departments (lower(name));
+create unique index if not exists departments_path_key
+  on public.departments (coalesce(parent_id, '00000000-0000-0000-0000-000000000000'::uuid), level, lower(name));
+create index if not exists departments_parent_idx on public.departments (parent_id);
 
 -- Karyawan: data kerja -------------------------------------------------------
 create table if not exists public.employees (
@@ -129,6 +140,8 @@ create table if not exists public.employees (
   email             text check (email = lower(email) and email like '%_@_%._%'),
   phone             text not null default '',
   role              text not null default 'employee' check (role in ('admin', 'manager', 'employee')),
+  -- Super Admin: HR yang juga mengatur template persetujuan dan siapa saja yang menjadi HR
+  is_super          boolean not null default false,
   department_id     uuid references public.departments (id) on delete set null,
   position          text not null default '',
   employment_type   text not null default 'tetap' check (employment_type in ('tetap', 'kontrak', 'magang', 'harian')),
@@ -138,7 +151,8 @@ create table if not exists public.employees (
   resign_date       date,
   leave_quota       smallint not null default 12 check (leave_quota between 0 and 60),
   created_at        timestamptz not null default now(),
-  updated_at        timestamptz not null default now()
+  updated_at        timestamptz not null default now(),
+  constraint super_admin_harus_hr check (not is_super or role = 'admin')
 );
 create unique index if not exists employees_no_key on public.employees (lower(employee_no));
 create unique index if not exists employees_email_key on public.employees (email) where email is not null;
@@ -178,6 +192,8 @@ create table if not exists public.employee_salaries (
   meal               numeric(14, 0) not null default 0 check (meal >= 0),
   attendance_premium numeric(14, 0) not null default 0 check (attendance_premium >= 0),
   service            numeric(14, 0) not null default 0 check (service >= 0),
+  -- Nilai untuk komponen gaji yang dibuat sendiri di aturan penggajian: { "transport": 20000 }
+  extra              jsonb not null default '{}'::jsonb check (jsonb_typeof(extra) = 'object'),
   updated_at         timestamptz not null default now()
 );
 
@@ -204,17 +220,47 @@ create table if not exists app.activations (
 alter table app.activations enable row level security;
 
 -- Kalender libur --------------------------------------------------------------
+--  Cuti bersama belum tentu libur. HR memilih per tanggal: tetap masuk, libur, atau
+--  libur dan memotong saldo cuti. Jenis lain selalu libur dan tidak memotong cuti.
 create table if not exists public.holidays (
   holiday_date date primary key,
   name         text not null check (length(trim(name)) > 0),
-  kind         text not null default 'nasional' check (kind in ('nasional', 'cuti_bersama', 'perusahaan'))
+  kind         text not null default 'nasional' check (kind in ('nasional', 'cuti_bersama', 'perusahaan')),
+  is_off       boolean not null default true,
+  uses_quota   boolean not null default false,
+  constraint tetap_masuk_hanya_cuti_bersama check (is_off or kind = 'cuti_bersama'),
+  constraint potong_cuti_hanya_cuti_bersama check (not uses_quota or (is_off and kind = 'cuti_bersama'))
 );
--- Cuti bersama belum tentu libur. HR memilih per tanggal: tetap masuk, libur, atau
--- libur dan memotong saldo cuti. Jenis lain selalu libur dan tidak memotong cuti.
-alter table public.holidays add column if not exists is_off boolean not null default true
-  constraint tetap_masuk_hanya_cuti_bersama check (is_off or kind = 'cuti_bersama');
-alter table public.holidays add column if not exists uses_quota boolean not null default false
-  constraint potong_cuti_hanya_cuti_bersama check (not uses_quota or (is_off and kind = 'cuti_bersama'));
+
+-- Pengaturan libur untuk unit atau orang tertentu ------------------------------
+--  effect  : libur (tetap dibayar), potong_cuti, tanpa_upah, atau masuk (hari libur yang menjadi hari kerja)
+--  weekdays: hanya hari tertentu di rentang itu, 1 = Senin. Kosong berarti setiap hari.
+--  shortfall: nasib hari yang memotong cuti bila saldonya tidak cukup: pinjam dari jatah berikutnya, tanpa_upah, atau libur
+create table if not exists public.day_plans (
+  id         uuid primary key default gen_random_uuid(),
+  name       text not null check (length(trim(name)) between 1 and 80),
+  start_date date not null,
+  end_date   date not null,
+  weekdays   smallint[] not null default '{}' check (weekdays <@ '{1,2,3,4,5,6,7}'::smallint[]),
+  effect     text not null check (effect in ('libur', 'potong_cuti', 'tanpa_upah', 'masuk')),
+  shortfall  text not null default 'pinjam' check (shortfall in ('pinjam', 'tanpa_upah', 'libur')),
+  scope      text not null check (scope in ('all', 'unit', 'employee')),
+  targets    uuid[] not null default '{}',
+  created_at timestamptz not null default now(),
+  constraint sasaran_terisi check (scope = 'all' or cardinality(targets) > 0),
+  constraint rentang_pengaturan check (end_date between start_date and start_date + 400)
+);
+-- Hasilnya per orang per tanggal, disusun app.sync_days. Karyawan yang pindah unit tetap
+-- membawa hari yang sudah dilaluinya di unit lama.
+create table if not exists public.employee_days (
+  employee_id uuid not null references public.employees (id) on delete cascade,
+  day         date not null,
+  effect      text not null,
+  plan_id     uuid not null references public.day_plans (id) on delete cascade,
+  primary key (employee_id, day)
+);
+create index if not exists employee_days_day_idx on public.employee_days (day);
+create index if not exists employee_days_plan_idx on public.employee_days (plan_id);
 
 -- Jenis cuti & izin -----------------------------------------------------------
 create table if not exists public.leave_types (
@@ -252,9 +298,14 @@ create table if not exists public.leave_requests (
   end_date        date not null,
   half_day_off    text check (half_day_off in ('pagi', 'siang')),
   days            numeric(5, 1) not null check (days > 0),
+  is_advance      boolean not null default false, -- pinjam cuti: diajukan sebelum hak cutinya terbit
   reason          text not null,
   attachment_path text,
   status          text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'cancelled')),
+  -- Alur persetujuan pengajuan ini, disalin dari template saat diajukan, beserta siapa yang memutuskan dan kapan:
+  --   { "template": "Management", "steps": [{ "name": "Atasan", "mode": "any", "status": "approved",
+  --     "approvers": [{ "type": "manager" }], "decisions": [{ "name": "Sari", "title": "HR", "at": "...", "approve": true, "note": "" }] }] }
+  flow            jsonb not null default '{}'::jsonb,
   decided_by      uuid references public.employees (id) on delete set null,
   decided_at      timestamptz,
   decision_note   text not null default '',
@@ -262,8 +313,6 @@ create table if not exists public.leave_requests (
   created_at      timestamptz not null default now(),
   check (end_date >= start_date)
 );
--- Pinjam cuti: diajukan sebelum hak cutinya terbit, jadi hanya HR yang boleh memutuskan
-alter table public.leave_requests add column if not exists is_advance boolean not null default false;
 create index if not exists leave_requests_employee_idx on public.leave_requests (employee_id, start_date desc);
 create index if not exists leave_requests_pending_idx on public.leave_requests (created_at) where status = 'pending';
 
@@ -307,6 +356,7 @@ create table if not exists public.attendance_corrections (
   clock_out     time,
   reason        text not null,
   status        text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'cancelled')),
+  flow          jsonb not null default '{}'::jsonb,
   decided_by    uuid references public.employees (id) on delete set null,
   decided_at    timestamptz,
   decision_note text not null default '',
@@ -317,6 +367,14 @@ create index if not exists corrections_employee_idx on public.attendance_correct
 create index if not exists corrections_pending_idx on public.attendance_corrections (created_at) where status = 'pending';
 
 -- Periode gaji ------------------------------------------------------------------
+--  Aturan gaji berlaku sejak start_month sampai ada baris yang lebih baru, jadi gaji bulan
+--  lalu tetap memakai aturan bulan itu. Isi dan angka resminya ada di assets/js/domain/rules.js.
+create table if not exists public.payroll_rules (
+  start_month date primary key check (extract(day from start_month) = 1),
+  rules       jsonb not null check (jsonb_typeof(rules) = 'object'),
+  updated_at  timestamptz not null default now()
+);
+
 create table if not exists public.payroll_periods (
   id            uuid primary key default gen_random_uuid(),
   period_month  date not null unique check (extract(day from period_month) = 1),
@@ -324,7 +382,11 @@ create table if not exists public.payroll_periods (
   end_date      date not null,
   pay_date      date,
   status        text not null default 'draft' check (status in ('draft', 'final', 'paid')),
+  -- Siapa membuka, menghitung, menutup, dan membayar: [{ "act": "final", "name": ..., "title": ..., "at": ... }]
+  trail         jsonb not null default '[]'::jsonb,
   calculated_at timestamptz,
+  -- Kapan kalender kerja di periode ini terakhir berubah, untuk tahu apakah gajinya perlu dihitung ulang
+  calendar_at   timestamptz,
   finalized_at  timestamptz,
   finalized_by  uuid references public.employees (id) on delete set null,
   paid_at       timestamptz,
@@ -344,6 +406,7 @@ create table if not exists public.overtime_requests (
   day_type      text not null check (day_type in ('weekday', 'holiday')),
   reason        text not null,
   status        text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'cancelled')),
+  flow          jsonb not null default '{}'::jsonb,
   period_id     uuid references public.payroll_periods (id) on delete set null,
   decided_by    uuid references public.employees (id) on delete set null,
   decided_at    timestamptz,
@@ -369,6 +432,8 @@ create table if not exists public.payslips (
   employer         jsonb not null default '{}'::jsonb,
   tax              jsonb not null default '{}'::jsonb,
   overrides        jsonb not null default '{}'::jsonb,
+  -- Baris slip siap tampil: [{ "key": "meal", "group": "income", "label": "Meal Allow.", "basis": "22 hari x Rp15.000", "amount": 330000 }]
+  lines            jsonb not null default '[]'::jsonb,
   notes            text not null default '',
   gross            numeric(14, 0) not null default 0,
   total_deductions numeric(14, 0) not null default 0,
@@ -400,13 +465,18 @@ create table if not exists public.posts (
   -- Foto dan PDF: [{ "path": ..., "name": ..., "size": ... }]
   files           jsonb not null default '[]' check (jsonb_typeof(files) = 'array' and jsonb_array_length(files) <= 5),
   status          text not null default 'pending' check (status in ('pending', 'published', 'rejected')),
+  flow            jsonb not null default '{}'::jsonb,
   pinned          boolean not null default false,
+  pinned_until    timestamptz, -- kosong berarti selamanya
+  pinned_by       jsonb,
   comments_open   boolean not null default true,
+  closed_by       jsonb,
   decided_by      uuid references public.employees (id) on delete set null,
   decided_at      timestamptz,
   decision_note   text not null default '',
   published_at    timestamptz,
   edited_at       timestamptz,
+  edited_by       jsonb,
   created_at      timestamptz not null default now(),
   constraint yang_tampil_punya_tanggal check (status <> 'published' or published_at is not null)
 );
@@ -435,6 +505,86 @@ create table if not exists public.post_reads (
   primary key (post_id, employee_id)
 );
 create index if not exists post_reads_employee_idx on public.post_reads (employee_id);
+
+-- Template persetujuan, diatur Super Admin -------------------------------------------------
+--  Yang dipakai adalah template paling khusus: karyawan tertentu, peran, departemen, lalu semua.
+--  steps: [{ "name": "Atasan", "mode": "any", "approvers": [{ "type": "manager" }, { "type": "person", "id": "..." }] }]
+--    mode any = salah satu cukup, all = semuanya harus setuju
+--    type manager = atasan departemen pengaju, hr, super, atau person = orang tertentu
+create table if not exists public.approval_flows (
+  id         uuid primary key default gen_random_uuid(),
+  name       text not null check (length(trim(name)) between 1 and 80),
+  -- Kode jenis cuti, pinjam_cuti, lembur, koreksi, atau informasi. Kosong berarti semua pengajuan kecuali pinjam_cuti dan informasi.
+  kinds      text[] not null default '{}',
+  scope      text not null default 'all' check (scope in ('all', 'department', 'role', 'employee')),
+  targets    text[] not null default '{}',
+  steps      jsonb not null check (jsonb_typeof(steps) = 'array' and jsonb_array_length(steps) between 1 and 6),
+  built_in   boolean not null default false,
+  is_active  boolean not null default true,
+  created_at timestamptz not null default now(),
+  constraint sasaran_terisi check (scope = 'all' or cardinality(targets) > 0),
+  constraint bawaan_selalu_aktif check (not built_in or (is_active and scope = 'all'))
+);
+
+-- Kritik dan saran untuk HR ----------------------------------------------------------------
+--  Pengirimnya anonim. Semua tabelnya ada di skema privat, jadi tidak bisa dibaca lewat API,
+--  dan nama pengirim disimpan terpisah di feedback_senders yang tidak pernah dikirim ke aplikasi.
+create table if not exists app.feedback (
+  id           uuid primary key default gen_random_uuid(),
+  category     text not null check (category in ('kritik', 'saran')),
+  title        text not null check (length(trim(title)) between 3 and 120),
+  body         text not null check (length(trim(body)) between 3 and 5000),
+  recipient_id uuid references public.employees (id) on delete set null,
+  closed_by    jsonb,
+  pinned       boolean not null default false,
+  pinned_until timestamptz,
+  pinned_by    jsonb,
+  created_at   timestamptz not null default now(),
+  last_at      timestamptz not null default now()
+);
+create index if not exists feedback_last_idx on app.feedback (last_at desc);
+create index if not exists feedback_recipient_idx on app.feedback (recipient_id);
+create table if not exists app.feedback_senders (
+  feedback_id uuid primary key references app.feedback (id) on delete cascade,
+  employee_id uuid not null references public.employees (id) on delete cascade
+);
+create index if not exists feedback_senders_employee_idx on app.feedback_senders (employee_id);
+-- author kosong berarti ditulis pengirim kritik atau saran; selain itu nama HR yang membalas
+create table if not exists app.feedback_replies (
+  id          uuid primary key default gen_random_uuid(),
+  feedback_id uuid not null references app.feedback (id) on delete cascade,
+  author      jsonb,
+  body        text not null check (length(trim(body)) between 1 and 2000),
+  created_at  timestamptz not null default now()
+);
+create index if not exists feedback_replies_feedback_idx on app.feedback_replies (feedback_id, created_at);
+create table if not exists app.feedback_reads (
+  feedback_id uuid not null references app.feedback (id) on delete cascade,
+  employee_id uuid not null references public.employees (id) on delete cascade,
+  read_at     timestamptz not null default now(),
+  primary key (feedback_id, employee_id)
+);
+create index if not exists feedback_reads_employee_idx on app.feedback_reads (employee_id);
+alter table app.feedback enable row level security;
+alter table app.feedback_senders enable row level security;
+alter table app.feedback_replies enable row level security;
+alter table app.feedback_reads enable row level security;
+
+-- Tanda tangan: siapa membuat dan terakhir mengubah setiap data -------------------------------
+--  { "id": ..., "name": "Sari", "title": "HR", "at": "2026-12-27T15:11:00+07:00" }, diisi trigger stamp
+do $signature$
+declare
+  t text;
+begin
+  foreach t in array array['employees', 'employee_salaries', 'employee_documents', 'departments', 'holidays', 'leave_types', 'leave_quotas', 'work_schedules',
+                           'company_settings', 'payroll_rules', 'approval_flows', 'day_plans', 'attendance', 'payroll_periods', 'payslips'] loop
+    execute format('alter table public.%I add column if not exists made_by jsonb, add column if not exists changed_by jsonb', t);
+  end loop;
+  foreach t in array array['leave_requests', 'overtime_requests', 'attendance_corrections'] loop
+    execute format('alter table public.%I add column if not exists made_by jsonb', t);
+  end loop;
+end
+$signature$;
 
 -- Jejak perubahan data ------------------------------------------------------------------
 create table if not exists public.audit_logs (
@@ -477,12 +627,7 @@ returns public.work_hours language sql stable security definer set search_path =
   limit 1
 $$;
 
-create or replace function app.is_workday(p_date date)
-returns boolean language sql stable security definer set search_path = '' as $$
-  select exists (select 1 from public.work_hours h where h.schedule_id = app.schedule_on(p_date) and h.weekday = extract(isodow from p_date))
-     and not exists (select 1 from public.holidays x where x.holiday_date = p_date and x.is_off)
-$$;
-
+-- Hari kerja menurut kalender perusahaan, sebelum pengaturan per unit dan perorangan
 create or replace function app.workdays(p_from date, p_to date)
 returns setof date language sql stable security definer set search_path = '' as $$
   select d::date
@@ -497,12 +642,73 @@ returns setof date language sql stable security definer set search_path = '' as 
     and not exists (select 1 from public.holidays x where x.holiday_date = d::date and x.is_off)
 $$;
 
--- Cuti bersama yang memotong saldo cuti, hanya yang jatuh di hari kerja menurut jadwal
-create or replace function app.joint_leave(p_from date, p_to date)
+-- Kalender tiap karyawan: jadwal kerja, hari libur, lalu pengaturan libur miliknya sendiri.
+--  p_employees kosong berarti semua karyawan. uses_quota = libur yang memotong saldo cuti,
+--  is_unpaid = libur yang tidak dibayar, is_joint = cuti bersama yang dinikmatinya.
+create or replace function app.calendar_on(p_days date[], p_employees uuid[] default null)
+returns table (employee_id uuid, day date, is_workday boolean, uses_quota boolean, is_unpaid boolean, is_joint boolean)
+language sql stable security definer set search_path = '' as $$
+  -- Jadwal dan libur nasional dihitung sekali per tanggal, bukan sekali per orang
+  with b as materialized (
+    select d.day, coalesce(h.is_off, false) as is_off, coalesce(h.uses_quota, false) as uses_quota, coalesce(h.is_off and h.kind = 'cuti_bersama', false) as is_joint,
+      exists (select 1 from public.work_hours w where w.schedule_id = app.schedule_on(d.day) and w.weekday = extract(isodow from d.day)) as scheduled
+    from unnest(p_days) d (day)
+    left join public.holidays h on h.holiday_date = d.day
+  )
+  select e.id, b.day,
+    case when x.effect is null then b.scheduled and not b.is_off else x.effect = 'masuk' end,
+    b.scheduled and case when x.effect is null then b.uses_quota else x.effect = 'potong_cuti' and (b.uses_quota or not b.is_off) end,
+    b.scheduled and not b.is_off and coalesce(x.effect = 'tanpa_upah', false),
+    b.is_joint and x.effect is distinct from 'masuk'
+  from b
+  join public.employees e on p_employees is null or e.id = any (p_employees)
+  left join public.employee_days x on x.employee_id = e.id and x.day = b.day
+$$;
+
+create or replace function app.calendar(p_from date, p_to date, p_employees uuid[] default null)
+returns table (employee_id uuid, day date, is_workday boolean, uses_quota boolean, is_unpaid boolean, is_joint boolean)
+language sql stable security definer set search_path = '' as $$
+  select * from app.calendar_on(array(select d::date from generate_series(p_from::timestamp, p_to::timestamp, interval '1 day') d), p_employees)
+$$;
+
+-- Hari yang memotong saldo cuti: cuti bersama yang dipotong, dan libur potong cuti yang diatur HR
+create or replace function app.quota_days(p_from date, p_to date, p_employees uuid[])
+returns table (employee_id uuid, day date) language sql stable security definer set search_path = '' as $$
+  select c.employee_id, c.day
+  from app.calendar_on(array(
+    select h.holiday_date from public.holidays h where h.uses_quota and h.holiday_date between p_from and p_to
+    union
+    select x.day from public.employee_days x where x.effect = 'potong_cuti' and x.employee_id = any (p_employees) and x.day between p_from and p_to
+  ), p_employees) c
+  where c.uses_quota
+$$;
+
+create or replace function app.works_on(p_employee uuid, p_date date)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select c.is_workday from app.calendar(p_date, p_date, array[p_employee]) c
+$$;
+
+create or replace function app.workdays_of(p_employee uuid, p_from date, p_to date)
 returns setof date language sql stable security definer set search_path = '' as $$
-  select x.holiday_date from public.holidays x
-  where x.uses_quota and x.holiday_date between p_from and p_to
-    and exists (select 1 from public.work_hours h where h.schedule_id = app.schedule_on(x.holiday_date) and h.weekday = extract(isodow from x.holiday_date))
+  select c.day from app.calendar(p_from, p_to, array[p_employee]) c where c.is_workday
+$$;
+
+-- Unit itu lalu induk-induknya, dari yang terdekat
+create or replace function app.unit_path(p_unit uuid)
+returns uuid[] language sql stable security definer set search_path = '' as $$
+  select coalesce((
+    select array_remove(array[a.id, a.parent_id, b.parent_id], null)
+    from public.departments a left join public.departments b on b.id = a.parent_id
+    where a.id = p_unit
+  ), '{}')
+$$;
+
+-- Unit itu beserta semua unit di dalamnya
+create or replace function app.unit_tree(p_unit uuid)
+returns uuid[] language sql stable security definer set search_path = '' as $$
+  select coalesce(array_agg(a.id), '{}')
+  from public.departments a left join public.departments b on b.id = a.parent_id
+  where p_unit in (a.id, a.parent_id, b.parent_id)
 $$;
 
 -- Siapa yang sedang memakai aplikasi. Karyawan nonaktif dianggap tidak dikenal.
@@ -519,11 +725,12 @@ returns boolean language sql stable security definer set search_path = '' as $$
   )
 $$;
 
+-- Karyawan di unit yang dipimpin atasan ini, termasuk unit-unit di dalamnya
 create or replace function app.team_ids()
 returns uuid[] language sql stable security definer set search_path = '' as $$
   select coalesce(array_agg(e.id), '{}'::uuid[])
   from public.employees m
-  join public.employees e on e.department_id = m.department_id
+  join public.employees e on e.department_id = any (app.unit_tree(m.department_id))
   where m.user_id = (select auth.uid()) and m.status = 'active' and m.role = 'manager'
 $$;
 
@@ -552,28 +759,15 @@ begin
 end
 $$;
 
--- Boleh memutuskan pengajuan karyawan ini? HR: semua. Atasan: anggota departemennya.
--- Pengajuan milik HR sendiri harus diputuskan HR lain, kecuali ia satu-satunya HR.
-create or replace function app.can_decide(p_employee uuid)
-returns boolean language plpgsql stable security definer set search_path = '' as $$
+create or replace function app.require_super()
+returns public.employees language plpgsql stable security definer set search_path = '' as $$
 declare
   v_me public.employees := app.current_employee();
-  v_target public.employees;
 begin
-  if v_me.role = 'admin' then
-    return p_employee <> v_me.id or not exists (
-      select 1 from public.employees e
-      where e.role = 'admin' and e.status = 'active' and e.user_id is not null and e.id <> v_me.id
-    );
+  if not v_me.is_super then
+    raise exception 'Hanya Super Admin yang bisa melakukan ini.' using errcode = '42501';
   end if;
-  if v_me.role <> 'manager' or p_employee = v_me.id then
-    return false;
-  end if;
-  select * into v_target from public.employees where id = p_employee;
-  return v_target.role = 'employee'
-     and v_target.department_id is not null
-     and v_target.department_id = v_me.department_id
-     and (select s.manager_can_approve from public.company_settings s where s.id = 1);
+  return v_me;
 end
 $$;
 
@@ -636,33 +830,248 @@ returns void language sql volatile security definer set search_path = '' as $$
   insert into public.notifications (employee_id, title, body, link) values (p_employee, p_title, p_body, p_link)
 $$;
 
--- Beri tahu semua HR selain orang yang bersangkutan
-create or replace function app.notify_hr(p_except uuid, p_title text, p_body text, p_link text)
-returns void language sql volatile security definer set search_path = '' as $$
-  insert into public.notifications (employee_id, title, body, link)
-  select e.id, p_title, p_body, p_link
-  from public.employees e
-  where e.role = 'admin' and e.status = 'active' and e.user_id is not null and e.id <> p_except
+-- Identitas ------------------------------------------------------------------------------
+--  Nama dan jabatan yang dicantumkan pada setiap keputusan dan perubahan data
+create or replace function app.identity(p_employee uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('id', e.id, 'name', e.full_name, 'title', case e.role
+    when 'admin' then 'HR'
+    when 'manager' then concat_ws(' ', 'Atasan', d.name)
+    else coalesce(nullif(concat_ws(', ', nullif(e.position, ''), d.name), ''), 'Karyawan') end)
+  from public.employees e left join public.departments d on d.id = e.department_id
+  where e.id = p_employee
 $$;
 
--- Beri tahu semua yang berhak memutuskan pengajuan karyawan ini
-create or replace function app.notify_approvers(p_requester public.employees, p_title text, p_body text, p_link text)
-returns void language sql volatile security definer set search_path = '' as $$
-  insert into public.notifications (employee_id, title, body, link)
-  select e.id, p_title, p_body, p_link
+-- Tanda tangan orang yang sedang memakai aplikasi beserta waktunya. Kosong bila dikerjakan sistem.
+create or replace function app.signature()
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select app.identity(app.me()) || jsonb_build_object('at', now())
+$$;
+
+-- Alur persetujuan --------------------------------------------------------------------------
+--  Unit yang atasannya bertanggung jawab atas karyawan ini: di tingkat yang diminta, atau yang terdekat
+--  yang punya atasan. Atasan tidak diputuskan oleh atasan setingkatnya, tetapi oleh yang di atasnya.
+create or replace function app.managed_by(p_employee uuid, p_level integer default null)
+returns uuid language sql stable security definer set search_path = '' as $$
+  select u.id
   from public.employees e
-  cross join public.company_settings s
-  where s.id = 1 and e.status = 'active' and e.user_id is not null and e.id <> p_requester.id
-    and (
-      e.role = 'admin'
-      or (s.manager_can_approve and e.role = 'manager' and p_requester.role = 'employee' and e.department_id = p_requester.department_id)
-    )
+  cross join lateral unnest(app.unit_path(e.department_id)) with ordinality u (id, depth)
+  join public.departments d on d.id = u.id
+  where e.id = p_employee and (p_level is null or d.level = p_level)
+    and not (e.role = 'manager' and u.depth = 1)
+    and exists (select 1 from public.employees m where m.department_id = u.id and m.role = 'manager' and m.status = 'active' and m.user_id is not null and m.id <> e.id)
+  order by u.depth
+  limit 1
+$$;
+
+--  Siapa saja yang mewakili satu bagian tahap. Pengaju tidak memutuskan pengajuannya sendiri,
+--  kecuali ia satu-satunya HR atau Super Admin (atau p_self, untuk tulisan HR di Informasi).
+create or replace function app.approvers_of(p_entry jsonb, p_applicant uuid, p_self boolean default false)
+returns setof uuid language sql stable security definer set search_path = '' as $$
+  with found as (
+    select e.id from public.employees e
+    where e.status = 'active' and e.user_id is not null
+      and case p_entry ->> 'type'
+        when 'person' then e.id = (p_entry ->> 'id')::uuid
+        when 'manager' then e.role = 'manager' and e.department_id = (select app.managed_by(p_applicant, (p_entry ->> 'level')::int))
+        when 'hr' then e.role = 'admin'
+        when 'super' then e.is_super
+        else false end
+  )
+  select f.id from found f
+  where f.id <> p_applicant or p_self
+     or (p_entry ->> 'type' in ('hr', 'super') and not exists (select 1 from found x where x.id <> p_applicant))
+$$;
+
+-- Template yang cocok untuk karyawan dan jenis pengajuan ini, dari yang paling khusus
+create or replace function app.match_flow(p_employee uuid, p_kind text)
+returns public.approval_flows language sql stable security definer set search_path = '' as $$
+  select f.* from public.approval_flows f
+  join public.employees e on e.id = p_employee
+  cross join lateral (select app.unit_path(e.department_id)::text[] as ids) u
+  where f.is_active
+    and case when cardinality(f.kinds) = 0 then p_kind not in ('pinjam_cuti', 'informasi') else p_kind = any (f.kinds) end
+    and case f.scope when 'employee' then e.id::text = any (f.targets) when 'role' then e.role = any (f.targets)
+                     when 'department' then f.targets && u.ids else true end
+  order by array_position(array['employee', 'role', 'department', 'all'], f.scope),
+           (select min(array_position(u.ids, t)) from unnest(f.targets) t), -- unit yang terdekat didahulukan
+           cardinality(f.kinds) = 0, f.built_in, f.created_at desc
+  limit 1
+$$;
+
+-- Salin template menjadi alur untuk satu pengajuan. Tahap yang tidak ada orangnya dilewati dan tetap dicatat.
+create or replace function app.new_flow(p_employee uuid, p_kind text, p_self boolean default false)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  f public.approval_flows := app.match_flow(p_employee, p_kind);
+  v_steps jsonb := '[]'::jsonb;
+  v_people jsonb;
+  v_open boolean := true;
+  s jsonb;
+begin
+  for s in select x from jsonb_array_elements(coalesce(f.steps, '[]'::jsonb)) x loop
+    select coalesce(jsonb_agg(case when e ->> 'type' = 'person' then app.identity((e ->> 'id')::uuid) else '{}'::jsonb end || e), '[]'::jsonb) into v_people
+    from jsonb_array_elements(s -> 'approvers') e
+    where exists (select 1 from app.approvers_of(e, p_employee, p_self));
+    v_steps := v_steps || jsonb_build_object(
+      'name', s ->> 'name', 'mode', coalesce(s ->> 'mode', 'any'), 'approvers', v_people, 'decisions', '[]'::jsonb,
+      'status', case when v_people = '[]'::jsonb then 'skipped' when v_open then 'pending' else 'waiting' end
+    );
+    v_open := v_open and v_people = '[]'::jsonb;
+  end loop;
+  if v_open then
+    -- Tidak ada satu pun tahap yang orangnya tersedia: HR yang memutuskan
+    v_steps := v_steps || jsonb_build_object('name', 'HR', 'mode', 'any', 'approvers', '[{"type": "hr"}]'::jsonb, 'decisions', '[]'::jsonb, 'status', 'pending');
+  end if;
+  return jsonb_build_object('template', coalesce(f.name, 'Bawaan'), 'steps', v_steps);
+end
+$$;
+
+-- Giliran orang ini sekarang?
+create or replace function app.can_act(p_flow jsonb, p_applicant uuid, p_me uuid, p_self boolean default false)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from jsonb_array_elements(p_flow -> 'steps') s cross join lateral jsonb_array_elements(s -> 'approvers') e
+    where s ->> 'status' = 'pending' and not e ? 'done' and p_me in (select app.approvers_of(e, p_applicant, p_self))
+  )
+$$;
+
+-- Terlibat di tahap mana pun, sudah memutuskan atau belum
+create or replace function app.in_flow(p_flow jsonb, p_applicant uuid, p_me uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from jsonb_array_elements(p_flow -> 'steps') s
+    where exists (select 1 from jsonb_array_elements(s -> 'decisions') d where d ->> 'id' = p_me::text)
+       or exists (select 1 from jsonb_array_elements(s -> 'approvers') e where p_me in (select app.approvers_of(e, p_applicant)))
+  )
+$$;
+
+create or replace function app.flow_result(p_flow jsonb)
+returns text language sql immutable set search_path = '' as $$
+  select case when p_flow -> 'steps' @> '[{"status": "rejected"}]'::jsonb then 'rejected'
+              when p_flow -> 'steps' @> '[{"status": "pending"}]'::jsonb then 'pending'
+              else 'approved' end
+$$;
+
+-- Catat keputusan pada tahap yang sedang berjalan, lalu buka tahap berikutnya. Tahap berikutnya yang juga
+-- giliran orang yang sama ikut disetujui. Super Admin boleh mewakili tahap mana pun, dan itu tertulis.
+create or replace function app.decide_flow(p_flow jsonb, p_applicant uuid, p_approve boolean, p_note text, p_self boolean default false)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_me public.employees := app.current_employee();
+  v_steps jsonb := p_flow -> 'steps';
+  v_sign jsonb := app.signature() || jsonb_build_object('approve', p_approve, 'note', p_note);
+  v_list jsonb;
+  v_mine boolean;
+  v_done boolean;
+  v_first boolean := true;
+  s jsonb;
+  i integer;
+begin
+  loop
+    select x.value, x.ordinality - 1 into s, i from jsonb_array_elements(v_steps) with ordinality x where x.value ->> 'status' = 'pending' limit 1;
+    exit when s is null;
+    select jsonb_agg(case when q.mine then q.e || '{"done": true}'::jsonb else q.e end order by q.n), bool_or(q.mine) into v_list, v_mine
+    from (
+      select e.value as e, e.ordinality as n, not e.value ? 'done' and v_me.id in (select app.approvers_of(e.value, p_applicant, p_self)) as mine
+      from jsonb_array_elements(s -> 'approvers') with ordinality e
+    ) q;
+    if not coalesce(v_mine, false) then
+      exit when not v_first;
+      if not v_me.is_super then
+        raise exception 'Keputusan tahap ini bukan giliran Anda.' using errcode = '42501';
+      end if;
+      -- Sebut orang yang diwakili; bila banyak atau belum ada orangnya, sebut nama tahapnya
+      v_sign := v_sign || jsonb_build_object('title', 'Super Admin', 'for', (
+        select case when count(*) between 1 and 2 then string_agg(w ->> 'name', ' atau ') else s ->> 'name' end from jsonb_array_elements(app.waiting_for(p_flow, p_applicant)) w
+      ));
+    end if;
+    v_done := v_sign ? 'for' or s ->> 'mode' = 'any' or not exists (select 1 from jsonb_array_elements(v_list) e where not e ? 'done');
+    v_steps := jsonb_set(v_steps, array[i::text], s || jsonb_build_object(
+      'approvers', v_list, 'decisions', (s -> 'decisions') || v_sign,
+      'status', case when not p_approve then 'rejected' when v_done then 'approved' else 'pending' end
+    ));
+    exit when not p_approve or not v_done;
+    select x.ordinality - 1 into i from jsonb_array_elements(v_steps) with ordinality x where x.value ->> 'status' = 'waiting' limit 1;
+    exit when not found;
+    v_steps := jsonb_set(v_steps, array[i::text, 'status'], '"pending"'::jsonb);
+    exit when v_sign ? 'for';
+    v_first := false;
+  end loop;
+  return p_flow || jsonb_build_object('steps', v_steps);
+end
+$$;
+
+-- Orang yang ditunggu keputusannya sekarang: [{ "id", "name", "title" }]
+create or replace function app.waiting_for(p_flow jsonb, p_applicant uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(app.identity(w.id) order by w.at, app.identity(w.id) ->> 'name'), '[]'::jsonb)
+  from (
+    select a as id, min(e.ordinality) as at
+    from jsonb_array_elements(p_flow -> 'steps') s
+    cross join lateral jsonb_array_elements(s -> 'approvers') with ordinality e
+    cross join lateral app.approvers_of(e.value, p_applicant) a
+    where s ->> 'status' = 'pending' and not e.value ? 'done'
+    group by a
+  ) w
+$$;
+
+create or replace function app.notify_step(p_flow jsonb, p_applicant uuid, p_title text, p_body text, p_link text)
+returns void language sql volatile security definer set search_path = '' as $$
+  select app.notify((w ->> 'id')::uuid, p_title, p_body, p_link)
+  from jsonb_array_elements(app.waiting_for(p_flow, p_applicant)) w
+  where w ->> 'id' <> p_applicant::text
+$$;
+
+-- 'Sari, HR' dari keputusan terakhir pada alur
+create or replace function app.last_signer(p_flow jsonb)
+returns text language sql immutable set search_path = '' as $$
+  select (d ->> 'name') || ', ' || (d ->> 'title')
+  from jsonb_array_elements(p_flow -> 'steps') with ordinality s cross join lateral jsonb_array_elements(s.value -> 'decisions') with ordinality d (d, n)
+  order by s.ordinality desc, d.n desc limit 1
 $$;
 
 
 -- ----------------------------------------------------------------------------
 --  4. TRIGGER
 -- ----------------------------------------------------------------------------
+
+-- Struktur organisasi selalu masuk akal: divisi berisi departemen, departemen berisi seksi
+create or replace function app.check_unit()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_parent smallint;
+begin
+  if tg_op = 'DELETE' then
+    if exists (select 1 from public.departments d where d.parent_id = old.id) then
+      raise exception 'Masih ada unit di dalam %. Pindahkan atau hapus dulu.', old.name;
+    elsif exists (select 1 from public.employees e where e.department_id = old.id) then
+      raise exception 'Masih ada karyawan di %. Pindahkan dulu ke unit lain.', old.name;
+    elsif exists (select 1 from public.day_plans p where old.id = any (p.targets)) then
+      raise exception '% masih dipakai di pengaturan libur. Ubah atau hapus dulu pengaturannya.', old.name;
+    elsif exists (select 1 from public.approval_flows f where old.id::text = any (f.targets)) then
+      raise exception '% masih dipakai di template persetujuan. Ubah atau hapus dulu templatenya.', old.name;
+    end if;
+    return old;
+  end if;
+  new.name := trim(new.name);
+  if new.level = 1 then
+    new.parent_id := null;
+  end if;
+  select d.level into v_parent from public.departments d where d.id = new.parent_id;
+  if new.level = 2 and v_parent <> 1 then
+    raise exception 'Departemen hanya bisa berada di dalam divisi.';
+  elsif new.level = 3 and v_parent is distinct from 2 then
+    raise exception 'Seksi harus berada di dalam departemen.';
+  elsif tg_op = 'UPDATE' and new.level <> old.level and exists (select 1 from public.departments d where d.parent_id = new.id) then
+    raise exception 'Masih ada unit di dalam %. Pindahkan dulu sebelum mengubah tingkatnya.', old.name;
+  elsif exists (select 1 from public.departments d where d.id <> new.id and d.level = new.level and d.parent_id is not distinct from new.parent_id and lower(d.name) = lower(new.name)) then
+    raise exception '% sudah ada di tempat itu.', new.name;
+  end if;
+  return new;
+end
+$$;
+create or replace trigger check_unit before insert or update or delete on public.departments for each row execute function app.check_unit();
 
 -- Hitung telat, pulang cepat, dan jam kerja setiap kali baris absensi berubah
 create or replace function app.attendance_compute()
@@ -675,7 +1084,7 @@ begin
   select * into s from public.company_settings where id = 1;
   h := app.hours_on(new.work_date);
   new.updated_at := now();
-  new.is_workday := app.is_workday(new.work_date);
+  new.is_workday := app.works_on(new.employee_id, new.work_date);
   new.late_minutes := 0;
   new.early_leave_minutes := 0;
   new.work_minutes := 0;
@@ -718,46 +1127,130 @@ $$;
 create or replace trigger attendance_compute before insert or update on public.attendance
   for each row execute function app.attendance_compute();
 
--- Kalender libur berubah: absensi, lembur, dan cuti pada tanggal itu ikut menyesuaikan
+-- Kalender kerja berubah: absensi, lembur, cuti, dan status gaji pada tanggal itu ikut menyesuaikan.
+--  p_employees kosong berarti semua karyawan.
+create or replace function app.refresh_days(p_from date, p_to date, p_employees uuid[] default null)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+begin
+  -- Cuti yang disetujui sebelumnya melewati hari libur ini, sekarang tanggalnya dihitung cuti juga
+  insert into public.attendance (employee_id, work_date, status, leave_type, request_id, half_day_off, source, notes)
+  select r.employee_id, c.day, t.attendance_status, r.leave_type, r.id, r.half_day_off, 'pengajuan', r.reason
+  from app.calendar(p_from, p_to, p_employees) c
+  join public.leave_requests r on r.employee_id = c.employee_id and r.status = 'approved' and c.day between r.start_date and r.end_date
+  join public.leave_types t on t.code = r.leave_type
+  where c.is_workday
+  on conflict (employee_id, work_date) do nothing;
+
+  delete from public.attendance a using app.calendar(p_from, p_to, p_employees) c
+  where a.employee_id = c.employee_id and a.work_date = c.day and not c.is_workday and a.status = 'alfa' and a.clock_in is null;
+
+  update public.attendance a set updated_at = now() from app.calendar(p_from, p_to, p_employees) c
+  where a.employee_id = c.employee_id and a.work_date = c.day and a.is_workday <> c.is_workday;
+
+  update public.overtime_requests r set day_type = case when c.is_workday then 'weekday' else 'holiday' end from app.calendar(p_from, p_to, p_employees) c
+  where r.employee_id = c.employee_id and r.work_date = c.day and r.period_id is null and r.status in ('pending', 'approved')
+    and r.day_type <> case when c.is_workday then 'weekday' else 'holiday' end;
+
+  update public.leave_requests r set days = w.days
+  from (
+    select x.id, (select count(*) from app.workdays_of(x.employee_id, x.start_date, x.end_date)) as days
+    from public.leave_requests x join public.leave_types t on t.code = x.leave_type
+    where x.status in ('pending', 'approved') and x.start_date <= p_to and x.end_date >= p_from and (p_employees is null or x.employee_id = any (p_employees))
+      and x.half_day_off is null and not t.count_calendar_days
+  ) w
+  where r.id = w.id and w.days > 0 and r.days <> w.days;
+
+  update public.payroll_periods set calendar_at = now() where status = 'draft' and start_date <= p_to and end_date >= p_from;
+end
+$$;
+
 create or replace function app.holiday_changed()
 returns trigger language plpgsql security definer set search_path = '' as $$
-declare
-  v_date date;
-  v_workday boolean;
 begin
   if tg_op = 'UPDATE' and (new.holiday_date, new.is_off) is not distinct from (old.holiday_date, old.is_off) then
     return null;
   end if;
-  for v_date in select distinct d from unnest(array[
-    case when tg_op <> 'DELETE' then new.holiday_date end, case when tg_op <> 'INSERT' then old.holiday_date end
-  ]) d where d is not null loop
-    v_workday := app.is_workday(v_date);
-    if v_workday then
-      -- Cuti yang disetujui sebelumnya melewati tanggal ini, sekarang tanggalnya dihitung cuti juga
-      insert into public.attendance (employee_id, work_date, status, leave_type, request_id, half_day_off, source, notes)
-      select r.employee_id, v_date, t.attendance_status, r.leave_type, r.id, r.half_day_off, 'pengajuan', r.reason
-      from public.leave_requests r join public.leave_types t on t.code = r.leave_type
-      where r.status = 'approved' and v_date between r.start_date and r.end_date
-      on conflict (employee_id, work_date) do nothing;
-    else
-      delete from public.attendance where work_date = v_date and status = 'alfa' and clock_in is null;
-    end if;
-    update public.attendance set updated_at = now() where work_date = v_date;
-    update public.overtime_requests set day_type = case when v_workday then 'weekday' else 'holiday' end
-    where work_date = v_date and period_id is null and status in ('pending', 'approved');
-    update public.leave_requests r set days = w.days
-    from (
-      select x.id, (select count(*) from app.workdays(x.start_date, x.end_date)) as days
-      from public.leave_requests x join public.leave_types t on t.code = x.leave_type
-      where x.status in ('pending', 'approved') and v_date between x.start_date and x.end_date and x.half_day_off is null and not t.count_calendar_days
-    ) w
-    where r.id = w.id and w.days > 0 and r.days <> w.days;
-  end loop;
+  if tg_op <> 'DELETE' then
+    perform app.refresh_days(new.holiday_date, new.holiday_date);
+  end if;
+  if tg_op = 'DELETE' or (tg_op = 'UPDATE' and new.holiday_date <> old.holiday_date) then
+    perform app.refresh_days(old.holiday_date, old.holiday_date);
+  end if;
   return null;
 end
 $$;
 create or replace trigger holiday_changed after insert or update or delete on public.holidays
   for each row execute function app.holiday_changed();
+
+-- Susun hari khusus tiap orang dari pengaturan libur. Perorangan didahulukan, lalu seksi, departemen,
+-- divisi, dan semua karyawan; pada tingkat yang sama pengaturan terbaru yang dipakai.
+create or replace function app.sync_days(p_employees uuid[], p_from date, p_to date)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_year integer;
+begin
+  if coalesce(p_from > p_to, true) or coalesce(cardinality(p_employees), 0) = 0 then
+    -- p_to kosong berarti belum ada satu pun pengaturan libur
+    return;
+  end if;
+  delete from public.employee_days x where x.employee_id = any (p_employees) and x.day between p_from and p_to;
+  insert into public.employee_days (employee_id, day, effect, plan_id)
+  select distinct on (e.id, g.d) e.id, g.d::date, p.effect, p.id
+  from public.employees e
+  cross join lateral (select app.unit_path(e.department_id) as ids) u
+  join public.day_plans p on p.start_date <= p_to and p.end_date >= p_from
+    and case p.scope when 'employee' then e.id = any (p.targets) when 'unit' then p.targets && u.ids else true end
+  cross join lateral generate_series(greatest(p.start_date, p_from)::timestamp, least(p.end_date, p_to)::timestamp, interval '1 day') g (d)
+  where e.id = any (p_employees) and (cardinality(p.weekdays) = 0 or extract(isodow from g.d)::smallint = any (p.weekdays))
+  order by e.id, g.d, array_position(array['employee', 'unit', 'all'], p.scope), (select min(array_position(u.ids, t)) from unnest(p.targets) t), p.created_at desc, p.id;
+
+  -- Potong cuti tanpa pinjaman: hari sebelum hak cutinya mulai, dan hari terakhir yang tidak tertutup saldo, memakai pilihan HR
+  update public.employee_days x set effect = p.shortfall
+  from public.day_plans p, public.employees e, public.company_settings s
+  where p.id = x.plan_id and e.id = x.employee_id and s.id = 1 and x.employee_id = any (p_employees) and x.day between p_from and p_to
+    and x.effect = 'potong_cuti' and p.shortfall <> 'pinjam' and x.day < e.join_date + make_interval(months => s.leave_min_service_months);
+  for v_year in extract(year from p_from)::int .. extract(year from p_to)::int loop
+    continue when not exists (select 1 from public.employee_days x join public.day_plans p on p.id = x.plan_id
+      where x.employee_id = any (p_employees) and x.effect = 'potong_cuti' and p.shortfall <> 'pinjam' and x.day between greatest(p_from, make_date(v_year, 1, 1)) and least(p_to, make_date(v_year, 12, 31)));
+    update public.employee_days x set effect = o.shortfall
+    from (
+      select x.employee_id, x.day, p.shortfall, row_number() over (partition by x.employee_id order by x.day desc) as n
+      from public.employee_days x join public.day_plans p on p.id = x.plan_id join app.calendar(greatest(p_from, make_date(v_year, 1, 1)), least(p_to, make_date(v_year, 12, 31)), p_employees) c on c.employee_id = x.employee_id and c.day = x.day
+      where x.effect = 'potong_cuti' and p.shortfall <> 'pinjam' and c.uses_quota
+    ) o
+    join public.leave_balances(v_year) b on b.employee_id = o.employee_id
+    where x.employee_id = o.employee_id and x.day = o.day and o.n <= ceil(-b.remaining);
+  end loop;
+  perform app.refresh_days(p_from, p_to, p_employees);
+end
+$$;
+
+-- Karyawan baru atau yang pindah mengikuti pengaturan libur unitnya. Hari yang sudah lewat tidak berubah.
+create or replace function app.placement_changed()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_until date := (select max(p.end_date) from public.day_plans p);
+begin
+  if v_until is not null then
+    perform app.sync_days(array[new.id], case when tg_op = 'INSERT' or new.created_at = now() or new.join_date <> old.join_date then new.join_date else app.today() end, v_until);
+  end if;
+  return null;
+end
+$$;
+create or replace trigger placement_added after insert on public.employees for each row execute function app.placement_changed();
+create or replace trigger placement_changed after update on public.employees for each row
+  when ((old.department_id, old.join_date) is distinct from (new.department_id, new.join_date)) execute function app.placement_changed();
+
+create or replace function app.unit_moved()
+returns trigger language plpgsql security definer set search_path = '' as $$
+begin
+  perform app.sync_days((select array_agg(e.id) from public.employees e where e.department_id = any (app.unit_tree(new.id))),
+                        app.today(), (select max(p.end_date) from public.day_plans p));
+  return null;
+end
+$$;
+create or replace trigger unit_moved after update on public.departments for each row
+  when (old.parent_id is distinct from new.parent_id) execute function app.unit_moved();
 
 -- Total slip gaji selalu dihitung server dari rinciannya
 create or replace function app.payslip_totals()
@@ -779,15 +1272,56 @@ create or replace function app.touch()
 returns trigger language plpgsql set search_path = '' as $$
 begin
   -- tg_argv bernilai null bila trigger dibuat tanpa argumen
-  if (to_jsonb(new) - coalesce(tg_argv, '{}') - 'updated_at') is distinct from (to_jsonb(old) - coalesce(tg_argv, '{}') - 'updated_at') then
+  if (to_jsonb(new) - coalesce(tg_argv, '{}') - '{updated_at,made_by,changed_by}'::text[]) is distinct from (to_jsonb(old) - coalesce(tg_argv, '{}') - '{updated_at,made_by,changed_by}'::text[]) then
     new.updated_at := now();
   end if;
   return new;
 end
 $$;
-create or replace trigger touch before update on public.employees for each row execute function app.touch('user_id', 'phone', 'email', 'role');
+create or replace trigger touch before update on public.employees for each row execute function app.touch('user_id', 'phone', 'email', 'role', 'is_super');
 create or replace trigger touch before update on public.employee_details for each row execute function app.touch('address', 'emergency_name', 'emergency_phone');
 create or replace trigger touch before update on public.employee_salaries for each row execute function app.touch();
+create or replace trigger touch before update on public.payroll_rules for each row execute function app.touch();
+
+-- Cantumkan siapa yang membuat dan terakhir mengubah. Kolom hasil hitungan (di argumen) tidak dianggap perubahan.
+create or replace function app.stamp()
+returns trigger language plpgsql security definer set search_path = '' as $$
+declare
+  v_skip text[] := coalesce(tg_argv, '{}') || '{made_by,changed_by,updated_at}'::text[];
+begin
+  if tg_op = 'INSERT' then
+    new.made_by := app.signature();
+    return new;
+  end if;
+  new.made_by := old.made_by;
+  new.changed_by := old.changed_by;
+  -- Melengkapi data yang baru dibuat di transaksi yang sama bukan perubahan
+  if (to_jsonb(new) - v_skip) is distinct from (to_jsonb(old) - v_skip) and (old.made_by ->> 'at')::timestamptz is distinct from now() then
+    new.changed_by := coalesce(app.signature(), old.changed_by);
+  end if;
+  return new;
+end
+$$;
+create or replace trigger stamp before insert or update on public.employees for each row execute function app.stamp('user_id');
+create or replace trigger stamp before insert or update on public.employee_salaries for each row execute function app.stamp();
+create or replace trigger stamp before insert or update on public.employee_documents for each row execute function app.stamp();
+create or replace trigger stamp before insert or update on public.departments for each row execute function app.stamp();
+create or replace trigger stamp before insert or update on public.holidays for each row execute function app.stamp();
+create or replace trigger stamp before insert or update on public.leave_types for each row execute function app.stamp();
+create or replace trigger stamp before insert or update on public.leave_quotas for each row execute function app.stamp();
+create or replace trigger stamp before insert or update on public.work_schedules for each row execute function app.stamp();
+create or replace trigger stamp before insert or update on public.company_settings for each row execute function app.stamp('auto_mark_since');
+create or replace trigger stamp before insert or update on public.payroll_rules for each row execute function app.stamp();
+create or replace trigger stamp before insert or update on public.approval_flows for each row execute function app.stamp();
+create or replace trigger stamp before insert or update on public.day_plans for each row execute function app.stamp();
+create or replace trigger stamp before insert or update on public.attendance for each row execute function app.stamp('is_workday', 'late_minutes', 'early_leave_minutes', 'work_minutes');
+create or replace trigger stamp before insert or update on public.payroll_periods for each row execute function app.stamp('trail', 'calculated_at', 'calendar_at');
+-- Slip hanya dianggap diubah bila HR mengganti nilainya sendiri, bukan karena dihitung ulang
+create or replace trigger stamp before insert or update on public.payslips for each row
+  execute function app.stamp('employee', 'attendance', 'overtime', 'income', 'deductions', 'employer', 'tax', 'notes', 'gross', 'total_deductions', 'net', 'lines');
+create or replace trigger stamp before insert on public.leave_requests for each row execute function app.stamp();
+create or replace trigger stamp before insert on public.overtime_requests for each row execute function app.stamp();
+create or replace trigger stamp before insert on public.attendance_corrections for each row execute function app.stamp();
 
 create or replace function app.settings_changed()
 returns trigger language plpgsql security definer set search_path = '' as $$
@@ -816,8 +1350,9 @@ begin
   select jsonb_object_agg(k, jsonb_build_array(v_old -> k, v_new -> k)) into v_changes
   from jsonb_object_keys(v_row) k
   where v_old -> k is distinct from v_new -> k
-    and k not in ('id', 'created_at', 'updated_at', 'user_id', 'employee', 'attendance', 'overtime', 'employer', 'tax', 'calculated_at',
-                  'author_id', 'body', 'files', 'decided_by', 'decided_at', 'published_at', 'edited_at');
+    and k not in ('id', 'created_at', 'updated_at', 'user_id', 'employee', 'attendance', 'overtime', 'employer', 'tax', 'calculated_at', 'calendar_at',
+                  'author_id', 'body', 'files', 'decided_by', 'decided_at', 'published_at', 'edited_at', 'made_by', 'changed_by', 'flow', 'lines', 'trail',
+                  'pinned_by', 'edited_by', 'closed_by', 'post_id', 'path', 'size_bytes', 'built_in');
   if v_changes is null then
     return null;
   end if;
@@ -847,7 +1382,7 @@ begin
   values (
     v_actor.id, coalesce(v_actor.full_name, 'Sistem'), lower(tg_op), tg_table_name,
     concat_ws(', ', coalesce(v_name, v_row ->> 'full_name', v_row ->> 'name', v_row ->> 'title'),
-      v_row ->> 'work_date', v_row ->> 'holiday_date', v_row ->> 'period_month', v_row ->> 'year'),
+      v_row ->> 'work_date', v_row ->> 'holiday_date', v_row ->> 'period_month', v_row ->> 'start_month', v_row ->> 'year'),
     v_changes - '{employee_id,schedule_id,weekday}'::text[]
   );
   return null;
@@ -865,6 +1400,11 @@ create or replace trigger audit after insert or update or delete on public.work_
 create or replace trigger audit after insert or update on public.payroll_periods for each row execute function app.audit();
 create or replace trigger audit after update on public.payslips for each row when (old.overrides is distinct from new.overrides) execute function app.audit();
 create or replace trigger audit after update or delete on public.posts for each row execute function app.audit();
+create or replace trigger audit after insert or update or delete on public.payroll_rules for each row execute function app.audit();
+create or replace trigger audit after insert or update or delete on public.approval_flows for each row execute function app.audit();
+create or replace trigger audit after insert or update or delete on public.day_plans for each row execute function app.audit();
+create or replace trigger audit after insert or update or delete on public.departments for each row execute function app.audit();
+create or replace trigger audit after insert or delete on public.employee_documents for each row execute function app.audit();
 create or replace trigger audit_insert after insert on public.attendance for each row when (new.source = 'hr') execute function app.audit();
 create or replace trigger audit_update after update on public.attendance for each row when (new.source = 'hr') execute function app.audit();
 create or replace trigger audit_delete after delete on public.attendance for each row execute function app.audit();
@@ -922,12 +1462,12 @@ begin
     return null;
   end if;
 
-  insert into public.employees (user_id, employee_no, full_name, email, role, position)
+  insert into public.employees (user_id, employee_no, full_name, email, role, is_super, position)
   values (
     new.id,
     coalesce(nullif(trim(new.raw_user_meta_data ->> 'employee_no'), ''), 'HR001'),
     coalesce(nullif(trim(new.raw_user_meta_data ->> 'full_name'), ''), 'Admin HR'),
-    lower(new.email), 'admin', 'HR'
+    lower(new.email), 'admin', true, 'HR'
   )
   returning id into v_id;
   insert into public.employee_details (employee_id) values (v_id);
@@ -992,7 +1532,7 @@ $$;
 -- Satu jadwal beserta jam tiap harinya: { ..., "days": { "1": { "work_start": ... }, ... } }
 create or replace function app.schedule_json(w public.work_schedules)
 returns jsonb language sql stable security definer set search_path = '' as $$
-  select to_jsonb(w) - 'created_at' - 'updated_at' || jsonb_build_object('days', (
+  select to_jsonb(w) - 'created_at' - 'updated_at' - 'made_by' - 'changed_by' || jsonb_build_object('days', (
     select jsonb_object_agg(h.weekday, to_jsonb(h) - 'schedule_id' - 'weekday') from public.work_hours h where h.schedule_id = w.id
   ))
 $$;
@@ -1006,7 +1546,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
     'server_time', now(),
     'settings', (
       select jsonb_build_object(
-        'company_name', s.company_name, 'timezone', s.timezone
+        'company_name', s.company_name, 'timezone', s.timezone, 'app_name', s.app_name, 'logo_path', s.logo_path, 'icon_path', s.icon_path, 'logo_wide', s.logo_wide
       )
       from public.company_settings s where s.id = 1
     ),
@@ -1044,10 +1584,20 @@ begin
 end
 $$;
 
+-- Akses akun HR hanya diatur Super Admin, supaya HR lain tidak bisa mengambil alih akunnya
+create or replace function app.guard_hr(p_employees uuid[])
+returns void language plpgsql stable security definer set search_path = '' as $$
+begin
+  if not (app.require_admin()).is_super and exists (select 1 from public.employees e where e.id = any (p_employees) and e.role = 'admin') then
+    raise exception 'Akses akun HR hanya bisa diatur oleh Super Admin.' using errcode = '42501';
+  end if;
+end
+$$;
+
 create or replace function public.issue_activation_codes(p_employees uuid[])
 returns table (employee_id uuid, code text) language plpgsql volatile security definer set search_path = '' as $$
 begin
-  perform app.require_admin();
+  perform app.guard_hr(p_employees);
   return query select x, app.new_activation(x) from unnest(p_employees) x;
 end
 $$;
@@ -1060,6 +1610,7 @@ begin
   if p_employee = v_me.id then
     raise exception 'Akses Anda sendiri tidak bisa direset dari sini. Ganti password lewat Profil Saya.';
   end if;
+  perform app.guard_hr(array[p_employee]);
   perform app.remove_login(p_employee);
   return app.new_activation(p_employee);
 end
@@ -1070,40 +1621,414 @@ $$;
 --  6. FUNGSI APLIKASI
 -- ----------------------------------------------------------------------------
 
--- Semua yang dibutuhkan kerangka aplikasi dalam satu panggilan -------------------
-create or replace function app.pending_count(p_me public.employees)
-returns integer language sql stable security definer set search_path = '' as $$
-  select case when p_me.role = 'employee' then 0 else (
-    select count(*)::int from (
-      select r.employee_id, r.is_advance as hr_only from public.leave_requests r where r.status = 'pending'
-      union all select r.employee_id, false from public.overtime_requests r where r.status = 'pending'
-      union all select r.employee_id, false from public.attendance_corrections r where r.status = 'pending'
+-- Setujui atau tolak ----------------------------------------------------------------------------------
+--  Tiga jenis pengajuan dalam satu bentuk, supaya antrean dan riwayatnya dibaca dengan cara yang sama
+create or replace view app.requests as
+  select 'leave' as kind, r.id, r.employee_id, r.status, r.flow, r.created_at, r.decided_at, r.period_id, r.on_date,
+         case when r.is_advance then 'Pinjam Cuti' else t.name end as title, app.fmt_range(r.start_date, r.end_date) as dates, to_jsonb(r) - 'period_id' - 'on_date' as data
+  from (select l.*, null::uuid as period_id, l.start_date as on_date from public.leave_requests l) r join public.leave_types t on t.code = r.leave_type
+  union all
+  select 'overtime', r.id, r.employee_id, r.status, r.flow, r.created_at, r.decided_at, r.period_id, r.work_date, 'Lembur', app.fmt_date(r.work_date), to_jsonb(r)
+  from public.overtime_requests r
+  union all
+  select 'correction', r.id, r.employee_id, r.status, r.flow, r.created_at, r.decided_at, null, r.work_date, 'Koreksi Absen', app.fmt_date(r.work_date), to_jsonb(r)
+  from public.attendance_corrections r;
+
+create or replace function app.request_json(r app.requests, p_me uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select r.data || jsonb_build_object(
+    'kind', r.kind,
+    'employee', (select jsonb_build_object('id', e.id, 'full_name', e.full_name, 'employee_no', e.employee_no, 'role', e.role, 'department', jsonb_build_object('name', d.name))
+                 from public.employees e left join public.departments d on d.id = e.department_id where e.id = r.employee_id),
+    'can_decide', r.status = 'pending' and app.can_act(r.flow, r.employee_id, p_me),
+    'waiting', case when r.status = 'pending' then app.waiting_for(r.flow, r.employee_id) else '[]'::jsonb end
+  )
+$$;
+
+-- p_scope: 'mine' milik sendiri, 'todo' giliran saya memutuskan, 'watch' menunggu orang lain, 'done' yang sudah diputuskan
+create or replace function public.request_feed(p_scope text, p_limit integer default 120)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_me public.employees := app.current_employee();
+  v_team uuid[] := app.team_ids();
+begin
+  return (
+    select coalesce(jsonb_agg((select app.request_json(r, v_me.id) from app.requests r where r.kind = q.kind and r.id = q.id) order by q.at desc), '[]'::jsonb)
+    from (
+      -- Dipilih dan diurutkan dulu; isi lengkapnya baru disusun untuk yang ditampilkan
+      select r.kind, r.id, case when p_scope = 'done' then r.decided_at else r.created_at end as at
+      from app.requests r
+      where case p_scope
+        when 'mine' then r.employee_id = v_me.id
+        when 'todo' then r.status = 'pending' and app.can_act(r.flow, r.employee_id, v_me.id)
+        when 'watch' then r.status = 'pending' and not app.can_act(r.flow, r.employee_id, v_me.id)
+          and (v_me.role = 'admin' or r.employee_id = any (v_team) or app.in_flow(r.flow, r.employee_id, v_me.id))
+        when 'done' then r.status in ('approved', 'rejected')
+          and (v_me.role = 'admin' or r.employee_id = any (v_team) or jsonb_path_exists(r.flow, '$.steps[*].decisions[*] ? (@.id == $me)', jsonb_build_object('me', v_me.id)))
+        else false end
+      order by at desc limit least(p_limit, 500)
     ) q
-    join public.employees e on e.id = q.employee_id
-    where p_me.role = 'admin'
-       or (not q.hr_only and e.department_id = p_me.department_id and e.role = 'employee'
-           and (select s.manager_can_approve from public.company_settings s where s.id = 1))
-  ) end
+  );
+end
+$$;
+
+-- Satu pengajuan lengkap dengan bahan untuk memutuskannya
+create or replace function public.open_request(p_kind text, p_id uuid)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_me public.employees := app.current_employee();
+  r app.requests;
+  v_json jsonb;
+begin
+  select * into r from app.requests q where q.kind = p_kind and q.id = p_id;
+  if r.id is null or not (r.employee_id = v_me.id or v_me.role = 'admin' or r.employee_id = any (app.team_ids()) or app.in_flow(r.flow, r.employee_id, v_me.id)) then
+    return null;
+  end if;
+  update public.notifications set read_at = now() where employee_id = v_me.id and link = '#/pengajuan/' || p_kind || '/' || p_id and read_at is null;
+  v_json := app.request_json(r, v_me.id);
+  return v_json || jsonb_build_object(
+    'can_override', r.status = 'pending' and v_me.is_super and not (v_json ->> 'can_decide')::boolean,
+    'balance', case when p_kind = 'leave' and (select t.uses_quota from public.leave_types t where t.code = r.data ->> 'leave_type')
+      then (select to_jsonb(b) from public.leave_balances(extract(year from r.on_date)::int, r.employee_id) b) end,
+    'record', case when p_kind <> 'leave' then (select jsonb_build_object('clock_in', a.clock_in, 'clock_out', a.clock_out) from public.attendance a where a.employee_id = r.employee_id and a.work_date = r.on_date) end,
+    'hours_day', case when p_kind = 'overtime' then app.overtime_hours(r.employee_id, r.on_date, r.on_date) end,
+    'hours_week', case when p_kind = 'overtime' then app.overtime_hours(r.employee_id, date_trunc('week', r.on_date)::date, date_trunc('week', r.on_date)::date + 6) end
+  );
+end
+$$;
+
+create or replace function public.decide_request(p_kind text, p_id uuid, p_approve boolean, p_note text default '')
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_me public.employees := app.current_employee();
+  v_note text := trim(coalesce(p_note, ''));
+  v_link text := '#/pengajuan/' || p_kind || '/' || p_id;
+  v_flow jsonb;
+  v_status text;
+  r app.requests;
+begin
+  if not p_approve and length(v_note) < 3 then
+    raise exception 'Tulis alasan penolakan supaya karyawan tahu.';
+  end if;
+  if p_kind = 'leave' then perform 1 from public.leave_requests where id = p_id for update;
+  elsif p_kind = 'overtime' then perform 1 from public.overtime_requests where id = p_id for update;
+  else perform 1 from public.attendance_corrections where id = p_id for update; end if;
+  select * into r from app.requests q where q.kind = p_kind and q.id = p_id;
+  if r.id is null or r.status <> 'pending' then
+    raise exception 'Pengajuan ini sudah diputuskan atau dibatalkan.';
+  end if;
+
+  v_flow := app.decide_flow(r.flow, r.employee_id, p_approve, v_note);
+  v_status := app.flow_result(v_flow);
+  if p_kind = 'leave' then
+    update public.leave_requests set flow = v_flow, status = v_status, decision_note = v_note,
+      decided_by = case when v_status <> 'pending' then v_me.id end, decided_at = case when v_status <> 'pending' then now() end where id = p_id;
+    if v_status = 'approved' then perform app.apply_leave(p_id); end if;
+  elsif p_kind = 'overtime' then
+    update public.overtime_requests set flow = v_flow, status = v_status, decision_note = v_note,
+      decided_by = case when v_status <> 'pending' then v_me.id end, decided_at = case when v_status <> 'pending' then now() end where id = p_id;
+  else
+    update public.attendance_corrections set flow = v_flow, status = v_status, decision_note = v_note,
+      decided_by = case when v_status <> 'pending' then v_me.id end, decided_at = case when v_status <> 'pending' then now() end where id = p_id;
+    if v_status = 'approved' then perform app.apply_correction(p_id); end if;
+  end if;
+
+  -- Ajakan memutuskan yang sudah terjawab tidak perlu tampil sebagai belum dibaca
+  update public.notifications set read_at = now() where link = v_link and employee_id <> r.employee_id and read_at is null;
+  if v_status = 'pending' then
+    perform app.notify_step(v_flow, r.employee_id, 'Pengajuan ' || r.title, (select e.full_name from public.employees e where e.id = r.employee_id) || ', ' || r.dates, v_link);
+  end if;
+  if r.employee_id <> v_me.id then
+    perform app.notify(r.employee_id,
+      r.title || case v_status when 'approved' then ' Disetujui' when 'rejected' then ' Ditolak' else ' Diproses' end,
+      case when v_status = 'rejected' then 'Oleh ' else 'Disetujui ' end || app.last_signer(v_flow) || '. ' || r.dates
+        || case when v_status = 'pending' then '. Menunggu ' || (select string_agg(w ->> 'name', ', ') from jsonb_array_elements(app.waiting_for(v_flow, r.employee_id)) w) else '' end
+        || case when v_note <> '' then '. ' || v_note else '' end, v_link);
+  end if;
+end
+$$;
+
+-- Batalkan: karyawan untuk yang masih menunggu atau yang belum dimulai; HR kapan saja -------------------
+create or replace function public.cancel_request(p_kind text, p_id uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_me public.employees := app.current_employee();
+  v_link text := '#/pengajuan/' || p_kind || '/' || p_id;
+  v_flow jsonb;
+  r app.requests;
+begin
+  if p_kind = 'leave' then perform 1 from public.leave_requests where id = p_id for update;
+  elsif p_kind = 'overtime' then perform 1 from public.overtime_requests where id = p_id for update;
+  else perform 1 from public.attendance_corrections where id = p_id for update; end if;
+  select * into r from app.requests q where q.kind = p_kind and q.id = p_id;
+
+  if r.id is null or (r.employee_id <> v_me.id and v_me.role <> 'admin') then
+    raise exception 'Pengajuan tidak ditemukan.' using errcode = '42501';
+  elsif r.status not in ('pending', 'approved') then
+    raise exception 'Pengajuan ini sudah ditolak atau dibatalkan.';
+  elsif r.status = 'approved' and p_kind = 'correction' then
+    raise exception 'Koreksi yang sudah disetujui tidak bisa dibatalkan. Ajukan koreksi baru.';
+  elsif r.status = 'approved' and v_me.role <> 'admin' and r.on_date <= app.today() then
+    raise exception 'Pengajuan yang sudah berjalan hanya bisa dibatalkan oleh HR.';
+  elsif r.period_id is not null then
+    raise exception 'Lembur ini sudah masuk slip gaji yang ditutup.';
+  end if;
+
+  v_flow := r.flow || jsonb_build_object('cancelled', app.signature());
+  if p_kind = 'leave' then
+    if r.status = 'approved' then perform app.revert_leave(p_id); end if;
+    update public.leave_requests set status = 'cancelled', flow = v_flow where id = p_id;
+  elsif p_kind = 'overtime' then
+    update public.overtime_requests set status = 'cancelled', flow = v_flow where id = p_id;
+  else
+    update public.attendance_corrections set status = 'cancelled', flow = v_flow where id = p_id;
+  end if;
+
+  update public.notifications set read_at = now() where link = v_link and employee_id <> r.employee_id and read_at is null;
+  if r.employee_id <> v_me.id then
+    perform app.notify(r.employee_id, r.title || ' Dibatalkan', 'Oleh ' || (v_flow -> 'cancelled' ->> 'name') || ', ' || (v_flow -> 'cancelled' ->> 'title') || '. ' || r.dates, v_link);
+  elsif r.status = 'approved' then
+    -- Beri tahu yang sudah terlanjur menyetujui
+    perform app.notify(x.id, r.title || ' Dibatalkan', v_me.full_name || ', ' || r.dates, v_link)
+    from (select distinct (d ->> 'id')::uuid as id from jsonb_path_query(r.flow, '$.steps[*].decisions[*]') d) x
+    join public.employees e on e.id = x.id and e.user_id is not null and e.id <> v_me.id;
+  end if;
+end
+$$;
+
+-- Sematan yang masih berlaku. Tanpa batas waktu berarti selamanya.
+create or replace function app.is_pinned(p_pinned boolean, p_until timestamptz)
+returns boolean language sql stable set search_path = '' as $$
+  select p_pinned and (p_until is null or p_until > now())
+$$;
+
+-- Kritik dan saran: dari siapa pun ke HR, pengirimnya anonim ----------------------------------------------------------------------
+--  Nama pengirim tidak pernah ikut dikirim ke aplikasi, tidak masuk riwayat perubahan, dan
+--  tulisan pengirim hanya menyebut tanggalnya. HR yang membalas selalu tertulis namanya.
+create or replace function app.is_feedback_sender(p_feedback uuid, p_me uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from app.feedback_senders s where s.feedback_id = p_feedback and s.employee_id = p_me)
+$$;
+
+-- HR membaca yang ditujukan ke semua HR atau ke dirinya; Super Admin juga membaca yang penerimanya sudah bukan HR
+create or replace function app.can_read_feedback(f app.feedback, p_me public.employees)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select p_me.role = 'admin' and (f.recipient_id is null or f.recipient_id = p_me.id
+    or (p_me.is_super and not exists (select 1 from public.employees e where e.id = f.recipient_id and e.role = 'admin' and e.status = 'active')))
+$$;
+
+create or replace function app.feedback_json(f app.feedback, p_me uuid)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'id', f.id, 'category', f.category, 'title', f.title, 'excerpt', left(regexp_replace(f.body, '\s+', ' ', 'g'), 260),
+    'sent_on', (f.created_at at time zone s.timezone)::date, 'last_on', (f.last_at at time zone s.timezone)::date,
+    'recipient', app.identity(f.recipient_id), 'closed_by', f.closed_by, 'mine', app.is_feedback_sender(f.id, p_me),
+    'pinned', app.is_pinned(f.pinned, f.pinned_until), 'pinned_until', f.pinned_until, 'pinned_by', f.pinned_by,
+    'replies', (select count(*) from app.feedback_replies r where r.feedback_id = f.id),
+    'read', f.last_at <= coalesce((select r.read_at from app.feedback_reads r where r.feedback_id = f.id and r.employee_id = p_me), '-infinity')
+  )
+  from public.company_settings s where s.id = 1
+$$;
+
+-- Kritik dan saran yang punya kabar baru untuk orang ini
+create or replace function app.unread_feedback(p_me public.employees)
+returns integer language sql stable security definer set search_path = '' as $$
+  select count(*)::int from app.feedback f
+  where (app.is_feedback_sender(f.id, p_me.id) or app.can_read_feedback(f, p_me))
+    and f.last_at > coalesce((select r.read_at from app.feedback_reads r where r.feedback_id = f.id and r.employee_id = p_me.id), '-infinity')
+$$;
+
+-- p_scope: 'inbox' untuk HR, 'mine' yang pernah saya kirim
+create or replace function public.feedback_feed(p_scope text default 'mine', p_category text default null, p_closed boolean default null, p_search text default '')
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
+declare
+  v_me public.employees := app.current_employee();
+  v_find text := '%' || regexp_replace(trim(coalesce(p_search, '')), '([%_\\])', '\\\1', 'g') || '%';
+begin
+  return (
+    select coalesce(jsonb_agg(app.feedback_json(q.f, v_me.id) order by q.top desc, q.at desc), '[]'::jsonb)
+    from (
+      select f, app.is_pinned(f.pinned, f.pinned_until) as top, f.last_at as at from app.feedback f
+      where case p_scope when 'inbox' then app.can_read_feedback(f, v_me) else app.is_feedback_sender(f.id, v_me.id) end
+        and (p_category is null or f.category = p_category) and (p_closed is null or p_closed = (f.closed_by is not null))
+        and (f.title ilike v_find or f.body ilike v_find)
+      order by top desc, at desc limit 200
+    ) q
+  );
+end
+$$;
+
+create or replace function public.open_feedback(p_id uuid)
+returns jsonb language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_me public.employees := app.current_employee();
+  f app.feedback;
+  v_mine boolean := app.is_feedback_sender(p_id, v_me.id);
+begin
+  select * into f from app.feedback where id = p_id;
+  if f.id is null or not (v_mine or app.can_read_feedback(f, v_me)) then
+    return null;
+  end if;
+  insert into app.feedback_reads (feedback_id, employee_id) values (f.id, v_me.id)
+  on conflict (feedback_id, employee_id) do update set read_at = now();
+  update public.notifications set read_at = now() where employee_id = v_me.id and link = '#/saran/' || f.id and read_at is null;
+  return app.feedback_json(f, v_me.id) || jsonb_build_object(
+    'body', f.body, 'can_manage', app.can_read_feedback(f, v_me),
+    'thread', (select coalesce(jsonb_agg(
+        case when r.author is null
+          then jsonb_build_object('id', r.id, 'body', r.body, 'on', (r.created_at at time zone s.timezone)::date, 'mine', v_mine)
+          else jsonb_build_object('id', r.id, 'body', r.body, 'author', r.author, 'mine', r.author ->> 'id' = v_me.id::text) end order by r.created_at), '[]'::jsonb)
+      from app.feedback_replies r cross join public.company_settings s where s.id = 1 and r.feedback_id = f.id)
+  );
+end
+$$;
+
+-- Kabari HR yang dituju. Judulnya tidak menyebut pengirim.
+create or replace function app.notify_feedback(f app.feedback, p_except uuid, p_title text)
+returns void language sql volatile security definer set search_path = '' as $$
+  select app.notify(e.id, p_title, f.title, '#/saran/' || f.id)
+  from public.employees e where e.status = 'active' and e.user_id is not null and e.id <> p_except and app.can_read_feedback(f, e)
+$$;
+
+create or replace function public.send_feedback(p_category text, p_title text, p_body text, p_recipient uuid default null)
+returns uuid language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_me public.employees := app.current_employee();
+  f app.feedback;
+begin
+  if p_category not in ('kritik', 'saran') then
+    raise exception 'Pilih kritik atau saran.';
+  elsif length(trim(coalesce(p_title, ''))) not between 3 and 120 then
+    raise exception 'Tulis judul 3 sampai 120 huruf.';
+  elsif length(trim(coalesce(p_body, ''))) not between 3 and 5000 then
+    raise exception 'Tulis isinya 3 sampai 5.000 huruf.';
+  elsif p_recipient is not null and not exists (select 1 from public.employees e where e.id = p_recipient and e.role = 'admin' and e.status = 'active') then
+    raise exception 'Penerimanya harus HR yang masih aktif.';
+  elsif (select count(*) from app.feedback_senders s join app.feedback x on x.id = s.feedback_id where s.employee_id = v_me.id and x.created_at > now() - interval '1 day') >= 5 then
+    raise exception 'Paling banyak 5 kritik atau saran dalam sehari. Lanjutkan besok, atau tulis di percakapan yang sudah ada.';
+  end if;
+  insert into app.feedback (category, title, body, recipient_id) values (p_category, trim(p_title), trim(p_body), p_recipient) returning * into f;
+  insert into app.feedback_senders (feedback_id, employee_id) values (f.id, v_me.id);
+  insert into app.feedback_reads (feedback_id, employee_id) values (f.id, v_me.id);
+  perform app.notify_feedback(f, v_me.id, case p_category when 'kritik' then 'Kritik Baru' else 'Saran Baru' end);
+  return f.id;
+end
+$$;
+
+-- Balasan pengirim tetap anonim, balasan HR selalu bernama
+create or replace function public.reply_feedback(p_id uuid, p_body text)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_me public.employees := app.current_employee();
+  v_mine boolean := app.is_feedback_sender(p_id, v_me.id);
+  f app.feedback;
+begin
+  select * into f from app.feedback where id = p_id for update;
+  if f.id is null or not (v_mine or app.can_read_feedback(f, v_me)) then
+    raise exception 'Percakapan ini tidak ditemukan.' using errcode = '42501';
+  elsif f.closed_by is not null then
+    raise exception 'Percakapan ini sudah ditandai selesai. Buka lagi untuk membalas.';
+  elsif length(trim(coalesce(p_body, ''))) not between 1 and 2000 then
+    raise exception 'Tulis balasan, paling panjang 2.000 huruf.';
+  end if;
+  insert into app.feedback_replies (feedback_id, author, body) values (p_id, case when not v_mine then app.signature() end, trim(p_body));
+  update app.feedback set last_at = now() where id = p_id;
+  insert into app.feedback_reads (feedback_id, employee_id) values (p_id, v_me.id) on conflict (feedback_id, employee_id) do update set read_at = now();
+  if v_mine then
+    perform app.notify_feedback(f, v_me.id, 'Balasan Pengirim ' || initcap(f.category));
+  else
+    perform app.notify(s.employee_id, 'Balasan Untuk ' || initcap(f.category) || ' Anda', (app.identity(v_me.id) ->> 'name') || ', ' || (app.identity(v_me.id) ->> 'title') || ' di ' || f.title, '#/saran/' || p_id)
+    from app.feedback_senders s where s.feedback_id = p_id;
+  end if;
+end
+$$;
+
+-- Tandai selesai atau buka lagi (HR dan pengirim), dan sematkan (HR)
+create or replace function public.set_feedback(p_id uuid, p_closed boolean default null, p_pinned boolean default null, p_until timestamptz default null)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_me public.employees := app.current_employee();
+  v_mine boolean := app.is_feedback_sender(p_id, v_me.id);
+  f app.feedback;
+begin
+  select * into f from app.feedback where id = p_id for update;
+  if f.id is null or not (v_mine or app.can_read_feedback(f, v_me)) or (p_pinned is not null and not app.can_read_feedback(f, v_me)) then
+    raise exception 'Percakapan ini tidak ditemukan.' using errcode = '42501';
+  elsif p_pinned and p_until <= now() then
+    raise exception 'Batas waktu sematan harus setelah sekarang.';
+  end if;
+  update app.feedback
+  set closed_by = case when p_closed is null then closed_by when p_closed then case when v_mine then '{"name": "Pengirim"}'::jsonb || jsonb_build_object('at', app.today()) else app.signature() end end,
+      pinned = coalesce(p_pinned, pinned), pinned_until = case when p_pinned is null then pinned_until when p_pinned then p_until end,
+      pinned_by = case when p_pinned is null then pinned_by when p_pinned then app.signature() end
+  where id = p_id;
+  if p_closed and not v_mine then
+    perform app.notify(s.employee_id, initcap(f.category) || ' Anda Ditandai Selesai', (app.identity(v_me.id) ->> 'name') || ', ' || (app.identity(v_me.id) ->> 'title') || '. ' || f.title, '#/saran/' || p_id)
+    from app.feedback_senders s where s.feedback_id = p_id;
+  end if;
+end
+$$;
+
+-- Hanya pengirimnya yang bisa menghapus
+create or replace function public.delete_feedback(p_id uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+begin
+  if not app.is_feedback_sender(p_id, (app.current_employee()).id) then
+    raise exception 'Hanya pengirimnya yang bisa menghapus percakapan ini.' using errcode = '42501';
+  end if;
+  delete from app.feedback where id = p_id;
+  delete from public.notifications where link = '#/saran/' || p_id;
+end
+$$;
+
+-- Nama HR yang bisa dipilih sebagai penerima
+create or replace function public.hr_names()
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', e.id, 'name', e.full_name) order by e.full_name), '[]'::jsonb)
+  from public.employees e where app.me() is not null and e.role = 'admin' and e.status = 'active' and e.user_id is not null and e.id <> app.me()
+$$;
+
+-- Semua yang dibutuhkan kerangka aplikasi dalam satu panggilan -------------------
+-- Pengajuan yang menunggu keputusan orang ini
+create or replace function app.pending_count(p_me uuid)
+returns integer language sql stable security definer set search_path = '' as $$
+  select count(*)::int from app.requests r where r.status = 'pending' and app.can_act(r.flow, r.employee_id, p_me)
+$$;
+
+-- Hari khusus hasil pengaturan libur: milik sendiri, timnya (atasan), atau semua karyawan (HR)
+create or replace function public.special_days(p_from date, p_to date)
+returns table (employee_id uuid, day date, effect text, name text) language sql stable security definer set search_path = '' as $$
+  select x.employee_id, x.day, x.effect, p.name
+  from public.employee_days x join public.day_plans p on p.id = x.plan_id
+  where x.day between p_from and p_to
+    and ((select app.is_admin()) or x.employee_id = (select app.me()) or x.employee_id = any ((select app.team_ids())::uuid[]))
 $$;
 
 create or replace function public.bootstrap()
 returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
   v_me public.employees := app.current_employee();
+  v_pending integer := app.pending_count(v_me.id);
 begin
   return jsonb_build_object(
-    'me', to_jsonb(v_me) || jsonb_build_object('department', (select d.name from public.departments d where d.id = v_me.department_id)),
+    'me', to_jsonb(v_me) - 'made_by' - 'changed_by' || jsonb_build_object('department', (select d.name from public.departments d where d.id = v_me.department_id)),
     'settings', (select to_jsonb(s) from public.company_settings s where s.id = 1),
-    'schedules', (select jsonb_agg(app.schedule_json(w) order by w.end_date is null, w.start_date desc) from public.work_schedules w),
+    'schedules', (select jsonb_agg(app.schedule_json(w) || jsonb_build_object('made_by', w.made_by, 'changed_by', w.changed_by) order by w.end_date is null, w.start_date desc) from public.work_schedules w),
     'leave_types', (select coalesce(jsonb_agg(t order by t.sort_order, t.name), '[]'::jsonb) from public.leave_types t),
     'holidays', (select coalesce(jsonb_agg(h order by h.holiday_date), '[]'::jsonb) from public.holidays h
                  where h.holiday_date between app.today() - 400 and app.today() + 800),
+    'units', (select coalesce(jsonb_agg(jsonb_build_object('id', d.id, 'name', d.name, 'level', d.level, 'parent_id', d.parent_id) order by lower(d.name)), '[]'::jsonb) from public.departments d),
+    'days', (select coalesce(jsonb_agg(jsonb_build_object('day', x.day, 'effect', x.effect, 'name', x.name)), '[]'::jsonb) from public.special_days(app.today() - 400, app.today() + 400) x where x.employee_id = v_me.id),
     'unread', (select count(*) from public.notifications n where n.employee_id = v_me.id and n.read_at is null),
-    'pending', app.pending_count(v_me),
+    'pending', v_pending,
+    -- Punya menu Persetujuan: HR, atasan, orang yang disebut di template, atau yang sedang ditunggu keputusannya
+    'approver', v_me.role <> 'employee' or v_pending > 0
+                or exists (select 1 from public.approval_flows f where f.is_active and jsonb_path_exists(f.steps, '$[*].approvers[*] ? (@.id == $me)', jsonb_build_object('me', v_me.id))),
     'unread_posts', (select count(*) from public.posts p
                      where p.status = 'published' and p.author_id <> v_me.id and p.published_at > v_me.created_at
                        and not exists (select 1 from public.post_reads r where r.post_id = p.id and r.employee_id = v_me.id)),
-    'pending_posts', (select count(*) from public.posts p where p.status = 'pending' and v_me.role = 'admin'),
+    'pending_posts', (select count(*) from public.posts p where p.status = 'pending' and app.can_act(p.flow, p.author_id, v_me.id)),
+    'unread_feedback', app.unread_feedback(v_me),
     'schema_version', (select m.schema_version from app.meta m),
     'server_time', now()
   );
@@ -1212,8 +2137,7 @@ $$;
 --  borrowed : hari sebelum eligible_from, yaitu cuti yang dipinjam. Hari itu dibebankan
 --             ke tahun hak cutinya terbit, jadi saldo tahun itu langsung berkurang.
 --             borrow_joint adalah bagiannya yang berasal dari cuti bersama.
-drop function if exists public.leave_balances(integer, uuid);
-create function public.leave_balances(p_year integer, p_employee uuid default null)
+create or replace function public.leave_balances(p_year integer, p_employee uuid default null)
 returns table (
   employee_id uuid, quota integer, adjustment integer, used numeric, pending numeric, remaining numeric,
   joint numeric, eligible_from date, borrowed numeric, borrow_joint numeric, borrow_pending numeric
@@ -1236,7 +2160,7 @@ language sql stable security invoker set search_path = '' as $$
     -- Yang tetap masuk saat cuti bersama tidak dipotong
     select w.id, j.day, 1, 'bersama'
     from who w
-    join app.joint_leave((select min(since) from who), (select max(until) from who)) j (day) on j.day between w.since and w.until
+    join app.quota_days((select min(since) from who), (select max(until) from who), (select array_agg(id) from who)) j on j.employee_id = w.id and j.day between w.since and w.until
     where not exists (select 1 from public.attendance a where a.employee_id = w.id and a.work_date = j.day and a.clock_in is not null)
     union all
     select w.id, r.start_date, r.days, 'tunggu'
@@ -1273,7 +2197,7 @@ returns void language sql volatile security definer set search_path = '' as $$
   select r.employee_id, d, t.attendance_status, r.leave_type, r.id, r.half_day_off, 'pengajuan', r.reason
   from public.leave_requests r
   join public.leave_types t on t.code = r.leave_type
-  cross join lateral app.workdays(r.start_date, r.end_date) d
+  cross join lateral app.workdays_of(r.employee_id, r.start_date, r.end_date) d
   where r.id = p_request
   on conflict (employee_id, work_date) do update
     set status = excluded.status, leave_type = excluded.leave_type, request_id = excluded.request_id,
@@ -1336,6 +2260,18 @@ begin
 end
 $$;
 
+-- Aturan gaji yang berlaku pada suatu tanggal
+create or replace function app.rules_on(p_date date)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select r.rules from public.payroll_rules r where r.start_month <= p_date order by r.start_month desc limit 1
+$$;
+
+-- Aturan pertama menjadi pegangan semua bulan sebelumnya, jadi tidak boleh dihapus
+create or replace function app.first_rules()
+returns date language sql stable security definer set search_path = '' as $$
+  select min(r.start_month) from public.payroll_rules r
+$$;
+
 -- Form: cuti, izin, sakit, setengah hari, dinas, training, cuti khusus ---------------------
 create or replace function public.submit_leave(
   p_type text, p_start date, p_end date, p_reason text,
@@ -1376,14 +2312,14 @@ begin
     if p_start <> p_end or p_half_day_off is null then
       raise exception 'Setengah hari hanya untuk satu tanggal. Pilih tidak masuk pagi atau siang.';
     end if;
-    if not app.is_workday(p_start) then
+    if not app.works_on(v_emp.id, p_start) then
       raise exception 'Tanggal yang dipilih bukan hari kerja.';
     end if;
     v_days := 0.5;
   elsif v_type.count_calendar_days then
     v_days := p_end - p_start + 1;
   else
-    select count(*) into v_days from app.workdays(p_start, p_end);
+    select count(*) into v_days from app.workdays_of(v_emp.id, p_start, p_end);
   end if;
   if v_days = 0 then
     raise exception 'Tanggal yang dipilih bukan hari kerja.';
@@ -1424,21 +2360,27 @@ begin
     end if;
   end if;
 
-  insert into public.leave_requests (employee_id, leave_type, start_date, end_date, half_day_off, days, reason, attachment_path, is_advance, created_by)
+  insert into public.leave_requests (employee_id, leave_type, start_date, end_date, half_day_off, days, reason, attachment_path, is_advance, created_by, flow)
   values (v_emp.id, v_type.code, p_start, p_end, case when v_type.attendance_status = 'setengah_hari' then p_half_day_off end,
-          v_days, trim(p_reason), nullif(p_attachment, ''), v_advance, v_me.id)
+          v_days, trim(p_reason), nullif(p_attachment, ''), v_advance, v_me.id, app.new_flow(v_emp.id, case when v_advance then 'pinjam_cuti' else v_type.code end))
   returning * into v_row;
 
-  if p_approve and v_me.role = 'admin' and app.can_decide(v_emp.id) then
+  if p_approve and v_me.role = 'admin' and app.can_act(v_row.flow, v_emp.id, v_me.id) then
     perform public.decide_request('leave', v_row.id, true, '');
     select * into v_row from public.leave_requests where id = v_row.id;
-  elsif v_advance then
-    perform app.notify_hr(v_emp.id, 'Pengajuan Pinjam Cuti', v_emp.full_name || ', ' || app.fmt_range(p_start, p_end), '#/persetujuan');
   else
-    perform app.notify_approvers(v_emp, 'Pengajuan ' || v_type.name, v_emp.full_name || ', ' || app.fmt_range(p_start, p_end), '#/persetujuan');
+    perform app.notify_step(v_row.flow, v_emp.id, 'Pengajuan ' || case when v_advance then 'Pinjam Cuti' else v_type.name end,
+      v_emp.full_name || ', ' || app.fmt_range(p_start, p_end), '#/pengajuan/leave/' || v_row.id);
   end if;
   return v_row;
 end
+$$;
+
+-- Jam lembur hari kerja yang menunggu atau disetujui pada rentang tanggal, untuk batas sehari dan seminggu
+create or replace function app.overtime_hours(p_employee uuid, p_from date, p_to date)
+returns numeric language sql stable security definer set search_path = '' as $$
+  select trim_scale(coalesce(sum(r.hours), 0)) from public.overtime_requests r
+  where r.employee_id = p_employee and r.work_date between p_from and p_to and r.day_type = 'weekday' and r.status in ('pending', 'approved')
 $$;
 
 -- Form: lembur --------------------------------------------------------------------------------
@@ -1454,6 +2396,8 @@ declare
   v_row public.overtime_requests;
   v_workday boolean;
   v_from timestamp; v_to timestamp; v_minutes integer;
+  v_rule jsonb := app.rules_on(p_date) -> 'overtime';
+  v_week date := date_trunc('week', p_date)::date;
 begin
   if p_date is null or p_start is null or p_end is null then
     raise exception 'Isi tanggal, jam mulai, dan jam selesai lembur.';
@@ -1466,7 +2410,7 @@ begin
   end if;
   v_from := p_date + p_start;
   v_to := p_date + p_end + case when p_end <= p_start then interval '1 day' else interval '0' end;
-  v_workday := app.is_workday(p_date);
+  v_workday := app.works_on(v_emp.id, p_date);
   if v_workday and app.overlap_minutes(v_from, v_to, p_date + v_hours.work_start, p_date + v_hours.work_end) > 0 then
     raise exception 'Jam lembur bertabrakan dengan jam kerja % - %.', to_char(v_hours.work_start, 'HH24.MI'), to_char(v_hours.work_end, 'HH24.MI');
   end if;
@@ -1486,18 +2430,26 @@ begin
   ) then
     raise exception 'Sudah ada pengajuan lembur pada jam tersebut.';
   end if;
+  -- Batas lembur hari kerja. Hanya ditolak bila HR memilih begitu; selain itu cukup diingatkan di layar.
+  if v_workday and v_rule ->> 'limit' = 'block' then
+    if app.overtime_hours(v_emp.id, p_date, p_date) + v_minutes / 60.0 > (v_rule ->> 'max_day')::numeric then
+      raise exception 'Lembur hari kerja paling banyak % jam sehari.', replace(v_rule ->> 'max_day', '.', ',');
+    elsif app.overtime_hours(v_emp.id, v_week, v_week + 6) + v_minutes / 60.0 > (v_rule ->> 'max_week')::numeric then
+      raise exception 'Lembur hari kerja paling banyak % jam seminggu.', replace(v_rule ->> 'max_week', '.', ',');
+    end if;
+  end if;
 
-  insert into public.overtime_requests (employee_id, work_date, start_time, end_time, break_minutes, hours, day_type, reason, created_by)
+  insert into public.overtime_requests (employee_id, work_date, start_time, end_time, break_minutes, hours, day_type, reason, created_by, flow)
   values (v_emp.id, p_date, p_start, p_end, coalesce(p_break_minutes, 0), round(v_minutes / 60.0, 2),
-          case when v_workday then 'weekday' else 'holiday' end, trim(p_reason), v_me.id)
+          case when v_workday then 'weekday' else 'holiday' end, trim(p_reason), v_me.id, app.new_flow(v_emp.id, 'lembur'))
   returning * into v_row;
 
-  if p_approve and v_me.role = 'admin' and app.can_decide(v_emp.id) then
+  if p_approve and v_me.role = 'admin' and app.can_act(v_row.flow, v_emp.id, v_me.id) then
     perform public.decide_request('overtime', v_row.id, true, '');
     select * into v_row from public.overtime_requests where id = v_row.id;
   else
-    perform app.notify_approvers(v_emp, 'Pengajuan Lembur',
-      v_emp.full_name || ', ' || app.fmt_date(p_date) || ' (' || replace(trim_scale(v_row.hours)::text, '.', ',') || ' jam)', '#/persetujuan');
+    perform app.notify_step(v_row.flow, v_emp.id, 'Pengajuan Lembur',
+      v_emp.full_name || ', ' || app.fmt_date(p_date) || ' (' || replace(trim_scale(v_row.hours)::text, '.', ',') || ' jam)', '#/pengajuan/overtime/' || v_row.id);
   end if;
   return v_row;
 end
@@ -1527,108 +2479,83 @@ begin
   if exists (select 1 from public.attendance_corrections where employee_id = v_me.id and work_date = p_date and status = 'pending') then
     raise exception 'Koreksi untuk tanggal ini masih menunggu keputusan.';
   end if;
-  insert into public.attendance_corrections (employee_id, work_date, clock_in, clock_out, reason)
-  values (v_me.id, p_date, p_clock_in, p_clock_out, trim(p_reason))
+  insert into public.attendance_corrections (employee_id, work_date, clock_in, clock_out, reason, flow)
+  values (v_me.id, p_date, p_clock_in, p_clock_out, trim(p_reason), app.new_flow(v_me.id, 'koreksi'))
   returning * into v_row;
-  perform app.notify_approvers(v_me, 'Koreksi Absen', v_me.full_name || ', ' || app.fmt_date(p_date), '#/persetujuan');
+  perform app.notify_step(v_row.flow, v_me.id, 'Pengajuan Koreksi Absen', v_me.full_name || ', ' || app.fmt_date(p_date), '#/pengajuan/correction/' || v_row.id);
   return v_row;
 end
 $$;
 
--- Setujui atau tolak ----------------------------------------------------------------------------------
-create or replace function public.decide_request(p_kind text, p_id uuid, p_approve boolean, p_note text default '')
-returns void language plpgsql volatile security definer set search_path = '' as $$
+-- Template persetujuan: hanya Super Admin yang mengubah ---------------------------------------------------
+create or replace function public.save_flow(p jsonb)
+returns uuid language plpgsql volatile security definer set search_path = '' as $$
 declare
-  v_me public.employees := app.current_employee();
-  v_status text := case when p_approve then 'approved' else 'rejected' end;
-  v_note text := trim(coalesce(p_note, ''));
-  v_employee uuid;
-  v_title text;
-  v_body text;
-  v_advance boolean := false;
+  v_old public.approval_flows;
+  v_id uuid := coalesce(nullif(p ->> 'id', '')::uuid, gen_random_uuid());
+  v_scope text := coalesce(p ->> 'scope', 'all');
+  v_targets text[] := array(select jsonb_array_elements_text(coalesce(p -> 'targets', '[]'::jsonb)));
+  v_steps jsonb;
 begin
-  if not p_approve and length(v_note) < 3 then
-    raise exception 'Tulis alasan penolakan supaya karyawan tahu.';
+  perform app.require_super();
+  select * into v_old from public.approval_flows where id = v_id;
+  if length(trim(coalesce(p ->> 'name', ''))) = 0 then
+    raise exception 'Isi nama templatenya.';
+  elsif v_scope <> 'all' and cardinality(v_targets) = 0 then
+    raise exception 'Pilih siapa saja yang memakai template ini.';
+  end if;
+  -- Simpan seperlunya: nama orang selalu dibaca dari data karyawan
+  select jsonb_agg(jsonb_build_object(
+    'name', coalesce(nullif(trim(s.value ->> 'name'), ''), 'Tahap ' || s.ordinality), 'mode', case when s.value ->> 'mode' = 'all' then 'all' else 'any' end,
+    'approvers', (select jsonb_agg(case when e ->> 'type' = 'person' then jsonb_build_object('type', 'person', 'id', e ->> 'id')
+                                       when e ->> 'level' in ('1', '2', '3') then jsonb_build_object('type', e ->> 'type', 'level', (e ->> 'level')::int) else jsonb_build_object('type', e ->> 'type') end)
+                  from jsonb_array_elements(s.value -> 'approvers') e where e ->> 'type' in ('manager', 'hr', 'super') or (e ->> 'type' = 'person' and (e ->> 'id') is not null))
+  ) order by s.ordinality) into v_steps
+  from jsonb_array_elements(p -> 'steps') with ordinality s;
+  if v_steps is null or jsonb_path_exists(v_steps, '$[*] ? (@.approvers == null)') then
+    raise exception 'Setiap tahap harus punya minimal satu orang yang menyetujui.';
   end if;
 
-  if p_kind = 'leave' then
-    select r.employee_id, case when r.is_advance then 'Pinjam Cuti' else t.name end, app.fmt_range(r.start_date, r.end_date), r.is_advance
-    into v_employee, v_title, v_body, v_advance
-    from public.leave_requests r join public.leave_types t on t.code = r.leave_type
-    where r.id = p_id and r.status = 'pending' for update of r;
-  elsif p_kind = 'overtime' then
-    select r.employee_id, 'Lembur', app.fmt_date(r.work_date) into v_employee, v_title, v_body
-    from public.overtime_requests r where r.id = p_id and r.status = 'pending' for update;
-  elsif p_kind = 'correction' then
-    select r.employee_id, 'Koreksi Absen', app.fmt_date(r.work_date) into v_employee, v_title, v_body
-    from public.attendance_corrections r where r.id = p_id and r.status = 'pending' for update;
-  end if;
-  if v_employee is null then
-    raise exception 'Pengajuan ini sudah diputuskan atau dibatalkan.';
-  elsif v_advance and v_me.role <> 'admin' then
-    raise exception 'Pinjam cuti hanya bisa diputuskan oleh HR.' using errcode = '42501';
-  elsif not app.can_decide(v_employee) then
-    raise exception 'Anda tidak berhak memutuskan pengajuan ini.' using errcode = '42501';
-  end if;
+  insert into public.approval_flows (id, name, kinds, scope, targets, steps, is_active)
+  values (v_id, trim(p ->> 'name'), array(select jsonb_array_elements_text(coalesce(p -> 'kinds', '[]'::jsonb))), v_scope, case when v_scope = 'all' then '{}' else v_targets end,
+          v_steps, coalesce((p ->> 'is_active')::boolean, true))
+  on conflict (id) do update
+    set name = excluded.name, steps = excluded.steps,
+        kinds = case when approval_flows.built_in then approval_flows.kinds else excluded.kinds end,
+        scope = case when approval_flows.built_in then 'all' else excluded.scope end,
+        targets = case when approval_flows.built_in then '{}' else excluded.targets end,
+        is_active = approval_flows.built_in or excluded.is_active;
+  return v_id;
+end
+$$;
 
-  if p_kind = 'leave' then
-    update public.leave_requests set status = v_status, decided_by = v_me.id, decided_at = now(), decision_note = v_note where id = p_id;
-    if p_approve then perform app.apply_leave(p_id); end if;
-  elsif p_kind = 'overtime' then
-    update public.overtime_requests set status = v_status, decided_by = v_me.id, decided_at = now(), decision_note = v_note where id = p_id;
-  else
-    update public.attendance_corrections set status = v_status, decided_by = v_me.id, decided_at = now(), decision_note = v_note where id = p_id;
-    if p_approve then perform app.apply_correction(p_id); end if;
-  end if;
-
-  if v_employee <> v_me.id then
-    perform app.notify(v_employee, v_title || case when p_approve then ' Disetujui' else ' Ditolak' end,
-      v_body || case when v_note <> '' then '. ' || v_note else '' end, '#/pengajuan/' || p_kind || '/' || p_id);
+create or replace function public.delete_flow(p_flow uuid)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+begin
+  perform app.require_super();
+  delete from public.approval_flows where id = p_flow and not built_in;
+  if not found then
+    raise exception 'Template bawaan tidak bisa dihapus, tetapi tahapnya bisa diubah.';
   end if;
 end
 $$;
 
--- Batalkan: karyawan untuk yang masih menunggu atau yang belum dimulai; HR kapan saja -------------------
-create or replace function public.cancel_request(p_kind text, p_id uuid)
-returns void language plpgsql volatile security definer set search_path = '' as $$
+-- Template dan nama-nama yang dipakai bila karyawan ini mengajukan jenis itu. Karyawan boleh melihat alurnya sendiri.
+create or replace function public.preview_flow(p_employee uuid, p_kind text)
+returns jsonb language plpgsql stable security definer set search_path = '' as $$
 declare
-  v_me public.employees := app.current_employee();
-  v_employee uuid; v_status text; v_date date; v_period uuid;
+  v_flow jsonb;
 begin
-  if p_kind = 'leave' then
-    select employee_id, status, start_date into v_employee, v_status, v_date from public.leave_requests where id = p_id for update;
-  elsif p_kind = 'overtime' then
-    select employee_id, status, work_date, period_id into v_employee, v_status, v_date, v_period from public.overtime_requests where id = p_id for update;
-  elsif p_kind = 'correction' then
-    select employee_id, status, work_date into v_employee, v_status, v_date from public.attendance_corrections where id = p_id for update;
+  if p_employee <> (app.current_employee()).id then
+    perform app.require_admin();
   end if;
-
-  if v_employee is null or (v_employee <> v_me.id and v_me.role <> 'admin') then
-    raise exception 'Pengajuan tidak ditemukan.' using errcode = '42501';
-  elsif v_status not in ('pending', 'approved') then
-    raise exception 'Pengajuan ini sudah ditolak atau dibatalkan.';
-  elsif v_status = 'approved' and p_kind = 'correction' then
-    raise exception 'Koreksi yang sudah disetujui tidak bisa dibatalkan. Ajukan koreksi baru.';
-  elsif v_status = 'approved' and v_me.role <> 'admin' and v_date <= app.today() then
-    raise exception 'Pengajuan yang sudah berjalan hanya bisa dibatalkan oleh HR.';
-  elsif v_period is not null then
-    raise exception 'Lembur ini sudah masuk slip gaji yang ditutup.';
-  end if;
-
-  if p_kind = 'leave' then
-    if v_status = 'approved' then perform app.revert_leave(p_id); end if;
-    update public.leave_requests set status = 'cancelled' where id = p_id;
-  elsif p_kind = 'overtime' then
-    update public.overtime_requests set status = 'cancelled' where id = p_id;
-  else
-    update public.attendance_corrections set status = 'cancelled' where id = p_id;
-  end if;
-
-  if v_employee <> v_me.id then
-    perform app.notify(v_employee, 'Pengajuan Dibatalkan HR', app.fmt_date(v_date), '#/pengajuan/' || p_kind || '/' || p_id);
-  elsif v_status = 'approved' then
-    perform app.notify_approvers(v_me, 'Pengajuan Dibatalkan', v_me.full_name || ', ' || app.fmt_date(v_date), '#/pengajuan/' || p_kind || '/' || p_id);
-  end if;
+  v_flow := app.new_flow(p_employee, p_kind, p_kind = 'informasi');
+  return v_flow || jsonb_build_object('steps', (
+    select jsonb_agg(s || jsonb_build_object('people', (
+      select coalesce(jsonb_agg(app.identity(x.a) order by app.identity(x.a) ->> 'name'), '[]'::jsonb)
+      from (select distinct a from jsonb_array_elements(s -> 'approvers') e cross join lateral app.approvers_of(e, p_employee) a) x
+    ))) from jsonb_array_elements(v_flow -> 'steps') s
+  ));
 end
 $$;
 
@@ -1679,7 +2606,7 @@ begin
          'hr', trim(coalesce(p_notes, ''))
   from public.employees e
   cross join lateral (
-    select w as work_date from app.workdays(p_from, p_to) w
+    select w as work_date from app.workdays_of(e.id, p_from, p_to) w
     union
     select p_from where p_from = p_to and p_kind = 'hadir'
   ) d
@@ -1707,13 +2634,13 @@ $$;
 -- Hari kerja tanpa catatan apa pun (calon Alfa) ------------------------------------------------------------------
 create or replace function app.missing_days(p_from date, p_to date)
 returns table (employee_id uuid, work_date date) language sql stable security definer set search_path = '' as $$
-  select e.id, d
-  from app.workdays(p_from, p_to) d
-  join public.employees e on d between e.join_date and coalesce(e.resign_date, d)
-  where (e.status = 'active' or e.resign_date >= p_from)
-    and not exists (select 1 from public.attendance a where a.employee_id = e.id and a.work_date = d)
-    and not exists (select 1 from public.leave_requests r where r.employee_id = e.id and r.status = 'pending' and d between r.start_date and r.end_date)
-    and not exists (select 1 from public.attendance_corrections c where c.employee_id = e.id and c.status = 'pending' and c.work_date = d)
+  select e.id, d.day
+  from app.calendar(p_from, p_to) d
+  join public.employees e on e.id = d.employee_id and d.day between e.join_date and coalesce(e.resign_date, d.day)
+  where d.is_workday and (e.status = 'active' or e.resign_date >= p_from)
+    and not exists (select 1 from public.attendance a where a.employee_id = e.id and a.work_date = d.day)
+    and not exists (select 1 from public.leave_requests r where r.employee_id = e.id and r.status = 'pending' and d.day between r.start_date and r.end_date)
+    and not exists (select 1 from public.attendance_corrections c where c.employee_id = e.id and c.status = 'pending' and c.work_date = d.day)
 $$;
 
 create or replace function public.missing_attendance(p_from date, p_to date)
@@ -1759,16 +2686,30 @@ returns void language sql volatile security definer set search_path = '' as $$
 $$;
 
 -- Rekap kehadiran per karyawan ------------------------------------------------------------------------------------------
-create or replace function public.attendance_summary(p_from date, p_to date)
+--  workdays: hari kerja selama ia bekerja di rentang itu. period_workdays: seandainya bekerja penuh, dasar prorata.
+--  paid: hari yang dijalani, dasar komponen harian seperti uang makan. libur = masuk di hari libur.
+--  unpaid_off: libur tanpa upah yang diatur HR, sudah termasuk di unpaid_days.
+create or replace function public.attendance_summary(p_from date, p_to date, p_employee uuid default null)
 returns table (
   employee_id uuid, workdays integer, period_workdays integer, hadir integer, setengah_hari integer, izin integer, sakit integer,
   cuti integer, cuti_khusus integer, cuti_pengganti integer, dinas integer, training integer, alfa integer, cuti_bersama integer,
   late_count integer, late_minutes integer, early_count integer, early_minutes integer, work_minutes integer,
-  missing_days integer, open_days integer, unpaid_days integer, premium_void text[]
+  missing_days integer, open_days integer, unpaid_days integer, premium_void text[], paid jsonb, unpaid_off integer
 )
 language sql stable security invoker set search_path = '' as $$
-  with cal as (select w as work_date from app.workdays(p_from, p_to) w),
-  agg as (
+  with who as (
+    select e.id, e.join_date, coalesce(e.resign_date, p_to) as last_date from public.employees e
+    where e.join_date <= p_to and (e.status = 'active' or e.resign_date >= p_from) and (p_employee is null or e.id = p_employee)
+  ), cal as (
+    select w.id, count(*) filter (where c.is_workday)::int as period, count(*) filter (where c.is_workday and i.employed)::int as total,
+      count(*) filter (where c.is_workday and i.employed and c.day < (select app.today()))::int as elapsed, count(*) filter (where c.is_joint and i.employed)::int as joint,
+      count(*) filter (where c.is_unpaid and i.employed and x.clock_in is null)::int as unpaid
+    from app.calendar(p_from, p_to, (select coalesce(array_agg(id), '{}') from who)) c
+    join who w on w.id = c.employee_id
+    cross join lateral (select c.day between w.join_date and w.last_date as employed) i
+    left join public.attendance x on c.is_unpaid and x.employee_id = w.id and x.work_date = c.day
+    group by 1
+  ), agg as (
     select a.employee_id,
       count(*) filter (where a.status = 'hadir')::int as hadir,
       count(*) filter (where a.status = 'setengah_hari')::int as setengah_hari,
@@ -1786,26 +2727,25 @@ language sql stable security invoker set search_path = '' as $$
       coalesce(sum(a.early_leave_minutes), 0)::int as early_minutes,
       coalesce(sum(a.work_minutes), 0)::int as work_minutes,
       count(*) filter (where a.is_workday)::int as recorded,
-      count(*) filter (where a.clock_in is not null and a.clock_out is null and a.work_date < app.today())::int as open_days,
+      count(*) filter (where a.clock_in is not null and a.clock_out is null and a.work_date < (select app.today()))::int as open_days,
       count(*) filter (where a.is_workday and (a.status = 'alfa' or t.deduct_salary))::int as unpaid_days,
-      array_remove(array_agg(distinct t.name) filter (where t.voids_premium), null) as premium_void
+      array_remove(array_agg(distinct t.name) filter (where t.voids_premium), null) as premium_void,
+      jsonb_build_object(
+        'hadir', count(*) filter (where a.is_workday and a.status = 'hadir'), 'setengah_hari', count(*) filter (where a.is_workday and a.status = 'setengah_hari'),
+        'dinas', count(*) filter (where a.is_workday and a.status = 'dinas'), 'training', count(*) filter (where a.is_workday and a.status = 'training'),
+        'libur', count(*) filter (where not a.is_workday and a.clock_in is not null)
+      ) as paid
     from public.attendance a
     left join public.leave_types t on t.code = a.leave_type
-    where a.work_date between p_from and p_to
+    where a.work_date between p_from and p_to and (p_employee is null or a.employee_id = p_employee)
     group by 1
   )
-  select e.id, w.total, (select count(*)::int from cal), coalesce(a.hadir, 0), coalesce(a.setengah_hari, 0), coalesce(a.izin, 0), coalesce(a.sakit, 0),
+  select w.id, w.total, w.period, coalesce(a.hadir, 0), coalesce(a.setengah_hari, 0), coalesce(a.izin, 0), coalesce(a.sakit, 0),
     coalesce(a.cuti, 0), coalesce(a.cuti_khusus, 0), coalesce(a.cuti_pengganti, 0), coalesce(a.dinas, 0), coalesce(a.training, 0), coalesce(a.alfa, 0),
-    (select count(*)::int from public.holidays h where h.kind = 'cuti_bersama' and h.is_off and h.holiday_date between greatest(p_from, e.join_date) and p_to),
-    coalesce(a.late_count, 0), coalesce(a.late_minutes, 0), coalesce(a.early_count, 0), coalesce(a.early_minutes, 0), coalesce(a.work_minutes, 0),
-    greatest(0, w.elapsed - coalesce(a.recorded, 0)), coalesce(a.open_days, 0), coalesce(a.unpaid_days, 0), coalesce(a.premium_void, '{}')
-  from public.employees e
-  cross join lateral (
-    select count(*)::int as total, count(*) filter (where cal.work_date < app.today())::int as elapsed
-    from cal where cal.work_date between e.join_date and coalesce(e.resign_date, p_to)
-  ) w
-  left join agg a on a.employee_id = e.id
-  where e.join_date <= p_to and (e.status = 'active' or e.resign_date >= p_from)
+    w.joint, coalesce(a.late_count, 0), coalesce(a.late_minutes, 0), coalesce(a.early_count, 0), coalesce(a.early_minutes, 0), coalesce(a.work_minutes, 0),
+    greatest(0, w.elapsed - coalesce(a.recorded, 0)), coalesce(a.open_days, 0), coalesce(a.unpaid_days, 0) + w.unpaid, coalesce(a.premium_void, '{}'),
+    coalesce(a.paid, '{"hadir": 0, "setengah_hari": 0, "dinas": 0, "training": 0, "libur": 0}'::jsonb), w.unpaid
+  from cal w left join agg a on a.employee_id = w.id
 $$;
 
 -- Matriks bulanan: satu baris per karyawan, isi {tanggal: [status, telat, masuk, pulang]}
@@ -1821,13 +2761,104 @@ $$;
 create or replace function public.daily_stats(p_from date, p_to date)
 returns table (work_date date, present integer, late integer, away integer, absent integer)
 language sql stable security invoker set search_path = '' as $$
-  select d, count(a.id) filter (where a.status in ('hadir', 'setengah_hari', 'dinas', 'training'))::int,
+  select coalesce(a.work_date, w.day), count(a.id) filter (where a.status in ('hadir', 'setengah_hari', 'dinas', 'training'))::int,
     count(a.id) filter (where a.late_minutes > 0)::int,
     count(a.id) filter (where a.status in ('izin', 'sakit', 'cuti', 'cuti_khusus', 'cuti_pengganti'))::int,
     count(a.id) filter (where a.status = 'alfa')::int
-  from app.workdays(p_from, p_to) d
-  left join public.attendance a on a.work_date = d
-  group by d order by d
+  from (select * from public.attendance x where x.work_date between p_from and p_to) a
+  full join app.workdays(p_from, p_to) w (day) on w.day = a.work_date
+  group by 1
+  -- Hari kerja perusahaan, ditambah hari yang hanya masuk untuk unit atau orang tertentu
+  having bool_or(w.day is not null or a.is_workday)
+  order by 1
+$$;
+
+-- Pengaturan libur per unit atau perorangan --------------------------------------------------------------------------
+--  Siapa saja yang termasuk sasarannya sekarang
+create or replace function app.plan_people(p public.day_plans)
+returns setof uuid language sql stable security definer set search_path = '' as $$
+  select e.id from public.employees e
+  where case p.scope when 'employee' then e.id = any (p.targets) when 'unit' then p.targets && app.unit_path(e.department_id) else true end
+$$;
+
+--  Kabari yang terkena, hanya untuk tanggal yang belum lewat
+create or replace function app.notify_plan(p public.day_plans, p_people uuid[], p_title text)
+returns void language sql volatile security definer set search_path = '' as $$
+  select app.notify(e.id, p_title, p.name || '. '
+      || coalesce('Setiap ' || (select string_agg((array['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu','Minggu'])[d], ', ' order by d) from unnest(p.weekdays) d) || ', ', '')
+      || app.fmt_range(p.start_date, p.end_date) || '. Diatur ' || (app.signature() ->> 'name') || ', HR.',
+    '#/absensi?bulan=' || to_char(greatest(p.start_date, app.today()), 'YYYY-MM'))
+  from public.employees e
+  where e.id = any (p_people) and e.status = 'active' and e.user_id is not null and e.id <> app.me() and p.end_date >= app.today()
+$$;
+
+create or replace function public.save_day_plan(p jsonb)
+returns uuid language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_old public.day_plans;
+  v_new public.day_plans;
+  v_from date := nullif(p ->> 'start_date', '')::date;
+  v_to date := nullif(p ->> 'end_date', '')::date;
+  v_targets uuid[] := array(select distinct t::uuid from jsonb_array_elements_text(coalesce(p -> 'targets', '[]'::jsonb)) t);
+  v_weekdays smallint[] := array(select distinct d::smallint from jsonb_array_elements_text(coalesce(p -> 'weekdays', '[]'::jsonb)) d order by 1);
+  v_people uuid[];
+begin
+  perform app.require_admin();
+  if length(trim(coalesce(p ->> 'name', ''))) = 0 then
+    raise exception 'Isi nama pengaturannya.';
+  elsif v_from is null or v_to is null or v_to < v_from then
+    raise exception 'Tanggal selesai tidak boleh sebelum tanggal mulai.';
+  elsif v_to > v_from + 400 then
+    raise exception 'Rentang tanggal paling lama 400 hari.';
+  elsif p ->> 'scope' <> 'all' and cardinality(v_targets) = 0 then
+    raise exception '%', case when p ->> 'scope' = 'unit' then 'Pilih minimal satu unit.' else 'Pilih minimal satu karyawan.' end;
+  end if;
+  select * into v_old from public.day_plans where id = nullif(p ->> 'id', '')::uuid for update;
+  insert into public.day_plans as x (id, name, start_date, end_date, weekdays, effect, shortfall, scope, targets)
+  values (coalesce(v_old.id, gen_random_uuid()), trim(p ->> 'name'), v_from, v_to, v_weekdays, p ->> 'effect', coalesce(p ->> 'shortfall', 'pinjam'), p ->> 'scope',
+          case when p ->> 'scope' = 'all' then '{}'::uuid[] else v_targets end)
+  on conflict (id) do update set name = excluded.name, start_date = excluded.start_date, end_date = excluded.end_date, weekdays = excluded.weekdays,
+    effect = excluded.effect, shortfall = excluded.shortfall, scope = excluded.scope, targets = excluded.targets
+  returning * into v_new;
+  if v_old.id is null or (v_old.start_date, v_old.end_date, v_old.weekdays, v_old.effect, v_old.shortfall, v_old.scope, v_old.targets)
+       is distinct from (v_new.start_date, v_new.end_date, v_new.weekdays, v_new.effect, v_new.shortfall, v_new.scope, v_new.targets) then
+    v_people := array(select d.employee_id from public.employee_days d where d.plan_id = v_new.id union select app.plan_people(v_new));
+    perform app.sync_days(v_people, least(v_old.start_date, v_from), greatest(v_old.end_date, v_to));
+  end if;
+  if coalesce((p ->> 'notify')::boolean, false) then
+    perform app.notify_plan(v_new, array(select app.plan_people(v_new)),
+      (case v_new.effect when 'masuk' then 'Hari Masuk' when 'potong_cuti' then 'Libur Potong Cuti' when 'tanpa_upah' then 'Libur Tidak Dibayar' else 'Hari Libur' end) || case when v_old.id is null then ' Baru' else ' Diubah' end);
+  end if;
+  return v_new.id;
+end
+$$;
+
+create or replace function public.delete_day_plan(p_plan uuid, p_notify boolean default false)
+returns void language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_old public.day_plans;
+  v_people uuid[] := array(select distinct d.employee_id from public.employee_days d where d.plan_id = p_plan);
+begin
+  perform app.require_admin();
+  delete from public.day_plans where id = p_plan returning * into v_old;
+  perform app.sync_days(v_people, v_old.start_date, v_old.end_date);
+  if p_notify then
+    perform app.notify_plan(v_old, v_people, 'Pengaturan Libur Dibatalkan');
+  end if;
+end
+$$;
+
+-- Tempatkan beberapa karyawan sekaligus ke satu unit
+create or replace function public.place_employees(p_unit uuid, p_employees uuid[])
+returns integer language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_count integer;
+begin
+  perform app.require_admin();
+  update public.employees set department_id = p_unit where id = any (p_employees) and department_id is distinct from p_unit;
+  get diagnostics v_count = row_count;
+  return v_count;
+end
 $$;
 
 -- Jadwal kerja: simpan dan hapus ----------------------------------------------------------------------------------------------
@@ -1910,6 +2941,36 @@ end
 $$;
 
 -- Data karyawan: simpan, impor, hapus -----------------------------------------------------------------------------------------
+-- Cari unit dari namanya, atau buat bila belum ada. Urutannya divisi, departemen, seksi; yang kosong dilewati.
+create or replace function app.unit_named(p_names text[])
+returns uuid language plpgsql volatile security definer set search_path = '' as $$
+declare
+  v_id uuid;
+  v_parent uuid;
+  v_name text;
+begin
+  for v_level in 1..3 loop
+    v_name := nullif(trim(p_names[v_level]), '');
+    continue when v_name is null;
+    v_id := null;
+    if v_level = 3 and v_parent is null then
+      raise exception 'Isi departemen untuk seksi %.', v_name;
+    end if;
+    -- Departemen yang belum punya divisi ikut masuk ke divisi yang disebut, bukan dibuat dua kali
+    select d.id into v_id from public.departments d
+    where d.level = v_level and lower(d.name) = lower(v_name) and (d.parent_id is not distinct from v_parent or v_level = 2 and (v_parent is null or d.parent_id is null))
+    order by d.parent_id is not distinct from v_parent desc, d.created_at limit 1;
+    if v_id is null then
+      insert into public.departments (name, level, parent_id) values (v_name, v_level, v_parent) returning id into v_id;
+    elsif v_parent is not null then
+      update public.departments set parent_id = v_parent where id = v_id and parent_id is null;
+    end if;
+    v_parent := v_id;
+  end loop;
+  return v_id;
+end
+$$;
+
 create or replace function app.upsert_employee(p jsonb, p_merge boolean)
 returns uuid language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -1919,6 +2980,9 @@ declare
   v_email text;
   v_det jsonb := coalesce(p -> 'details', '{}'::jsonb);
   v_sal jsonb := coalesce(p -> 'salary', '{}'::jsonb);
+  v_me public.employees := app.current_employee();
+  v_hr boolean;
+  v_super boolean;
 begin
   if v_id is not null then
     select * into v_old from public.employees where id = v_id for update;
@@ -1929,7 +2993,7 @@ begin
 
   -- Mode gabung (impor): kolom yang dikosongkan mengikuti data lama.
   if p_merge and v_id is not null then
-    p := to_jsonb(v_old) || jsonb_build_object('department', (select d.name from public.departments d where d.id = v_old.department_id)) || p;
+    p := to_jsonb(v_old) || p;
     v_det := (select to_jsonb(d) from public.employee_details d where d.employee_id = v_id) || v_det;
     v_sal := (select to_jsonb(d) from public.employee_salaries d where d.employee_id = v_id) || v_sal;
   end if;
@@ -1944,6 +3008,14 @@ begin
   if v_old.user_id is not null and v_email is distinct from v_old.email then
     raise exception 'Email % dipakai untuk masuk ke aplikasi. Reset akses karyawan ini dulu sebelum mengganti emailnya.', v_old.email;
   end if;
+  v_hr := coalesce(nullif(p ->> 'role', ''), 'employee') = 'admin';
+  v_super := v_hr and coalesce((p ->> 'is_super')::boolean, v_old.is_super, false);
+  if not v_me.is_super and (v_hr is distinct from coalesce(v_old.role = 'admin', false) or v_super is distinct from coalesce(v_old.is_super, false)) then
+    raise exception 'Hanya Super Admin yang bisa mengangkat atau mencabut HR dan Super Admin.' using errcode = '42501';
+  elsif v_old.is_super and v_old.status = 'active' and (not v_super or coalesce(p ->> 'status', 'active') <> 'active')
+     and not exists (select 1 from public.employees where is_super and status = 'active' and user_id is not null and id <> v_old.id) then
+    raise exception 'Harus ada minimal satu Super Admin aktif. Jadikan HR lain Super Admin dulu.';
+  end if;
   if v_old.role = 'admin' and v_old.status = 'active'
      and (coalesce(p ->> 'role', 'employee') <> 'admin' or coalesce(p ->> 'status', 'active') <> 'active')
      and not exists (select 1 from public.employees where role = 'admin' and status = 'active' and user_id is not null and id <> v_old.id) then
@@ -1953,9 +3025,10 @@ begin
     raise exception 'Isi tanggal keluar untuk karyawan nonaktif.';
   end if;
 
-  if coalesce(trim(p ->> 'department'), '') <> '' then
-    insert into public.departments (name) values (trim(p ->> 'department')) on conflict (lower(name)) do nothing;
-    select d.id into v_dept from public.departments d where lower(d.name) = lower(trim(p ->> 'department'));
+  -- Unitnya dari form (unit_id) atau dari nama divisi, departemen, dan seksi di file impor
+  v_dept := case when p ? 'unit_id' then nullif(p ->> 'unit_id', '')::uuid else app.unit_named(array[p ->> 'division', p ->> 'department', p ->> 'section']) end;
+  if p_merge and (v_dept is null or v_dept = any (app.unit_path(v_old.department_id))) then
+    v_dept := v_old.department_id; -- tidak diisi, atau tidak lebih rinci dari yang sudah ada
   end if;
 
   begin
@@ -1970,6 +3043,7 @@ begin
       email = v_email,
       phone = trim(coalesce(p ->> 'phone', '')),
       role = coalesce(nullif(p ->> 'role', ''), 'employee'),
+      is_super = v_super,
       department_id = v_dept,
       position = trim(coalesce(p ->> 'position', '')),
       employment_type = coalesce(nullif(p ->> 'employment_type', ''), 'tetap'),
@@ -2013,7 +3087,8 @@ begin
     housing = coalesce(nullif(v_sal ->> 'housing', '')::numeric, 0),
     meal = coalesce(nullif(v_sal ->> 'meal', '')::numeric, 0),
     attendance_premium = coalesce(nullif(v_sal ->> 'attendance_premium', '')::numeric, 0),
-    service = coalesce(nullif(v_sal ->> 'service', '')::numeric, 0)
+    service = coalesce(nullif(v_sal ->> 'service', '')::numeric, 0),
+    extra = case when v_sal ? 'extra' then (select coalesce(jsonb_object_agg(x.key, x.value::numeric), '{}'::jsonb) from jsonb_each_text(v_sal -> 'extra') x where coalesce(x.value, '') <> '') else extra end
   where employee_id = v_id;
   return v_id;
 end
@@ -2051,6 +3126,7 @@ returns void language plpgsql volatile security definer set search_path = '' as 
 declare
   v_me public.employees := app.require_admin();
 begin
+  perform app.guard_hr(array[p_employee]);
   if p_employee = v_me.id then
     raise exception 'Data Anda sendiri tidak bisa dihapus.';
   elsif exists (select 1 from public.attendance where employee_id = p_employee)
@@ -2062,7 +3138,8 @@ begin
 end
 $$;
 
--- Informasi: semua orang boleh menulis, yang bukan HR tampil setelah disetujui HR ------------------------------------------------
+-- Informasi: semua orang boleh menulis, yang bukan HR tampil setelah disetujui ------------------------------------------------
+--  Siapa yang menyetujui mengikuti template persetujuan jenis 'informasi'. Bawaannya HR, jadi tulisan HR langsung tampil.
 -- Nama dan bagian penulis. Lewat fungsi karena karyawan tidak bisa membaca data karyawan lain.
 create or replace function app.person_json(p_employee uuid)
 returns jsonb language sql stable security definer set search_path = '' as $$
@@ -2074,7 +3151,8 @@ $$;
 create or replace function app.post_json(p public.posts, p_me uuid)
 returns jsonb language sql stable security definer set search_path = '' as $$
   select jsonb_build_object(
-    'id', p.id, 'category', p.category, 'title', p.title, 'status', p.status, 'pinned', p.pinned, 'comments_open', p.comments_open,
+    'id', p.id, 'category', p.category, 'title', p.title, 'status', p.status, 'comments_open', p.comments_open,
+    'pinned', app.is_pinned(p.pinned, p.pinned_until), 'pinned_until', p.pinned_until,
     'excerpt', left(regexp_replace(p.body, '\s+', ' ', 'g'), 260), 'attached', jsonb_array_length(p.files),
     'published_at', p.published_at, 'edited_at', p.edited_at, 'created_at', p.created_at,
     'comments', (select count(*) from public.post_comments c where c.post_id = p.id),
@@ -2085,7 +3163,7 @@ returns jsonb language sql stable security definer set search_path = '' as $$
   )
 $$;
 
--- p_scope: 'published' yang sudah tampil, 'pending' yang menunggu HR, 'mine' tulisan sendiri
+-- p_scope: 'published' yang sudah tampil, 'pending' yang menunggu keputusan, 'mine' tulisan sendiri
 create or replace function public.post_feed(
   p_scope text default 'published', p_category text default null, p_search text default '', p_limit integer default 20
 )
@@ -2094,14 +3172,13 @@ declare
   v_me public.employees := app.current_employee();
   v_find text := '%' || regexp_replace(trim(coalesce(p_search, '')), '([%_\\])', '\\\1', 'g') || '%';
 begin
-  if p_scope = 'pending' then
-    perform app.require_admin();
-  end if;
   return (
     with found as (
-      select p.id, case when p_scope = 'published' then p.pinned end as top, coalesce(p.published_at, p.created_at) as at
+      select p.id, case when p_scope = 'published' then app.is_pinned(p.pinned, p.pinned_until) end as top, coalesce(p.published_at, p.created_at) as at
       from public.posts p
-      where case p_scope when 'mine' then p.author_id = v_me.id when 'pending' then p.status = 'pending' else p.status = 'published' end
+      where case p_scope when 'mine' then p.author_id = v_me.id
+                         when 'pending' then p.status = 'pending' and (v_me.role = 'admin' or app.in_flow(p.flow, p.author_id, v_me.id))
+                         else p.status = 'published' end
         and (p_category is null or p.category = p_category)
         and (p.title ilike v_find or p.body ilike v_find)
     ), page as (
@@ -2123,7 +3200,7 @@ declare
   p public.posts;
 begin
   select * into p from public.posts where id = p_post;
-  if p.id is null or not (p.status = 'published' or p.author_id = v_me.id or v_me.role = 'admin') then
+  if p.id is null or not (p.status = 'published' or p.author_id = v_me.id or v_me.role = 'admin' or app.in_flow(p.flow, p.author_id, v_me.id)) then
     return null;
   end if;
   if p.status = 'published' and p.author_id <> v_me.id then
@@ -2131,7 +3208,11 @@ begin
   end if;
   update public.notifications set read_at = now() where employee_id = v_me.id and link = '#/informasi/' || p.id and read_at is null;
   return app.post_json(p, v_me.id) || jsonb_build_object(
-    'body', p.body, 'files', p.files, 'decision_note', p.decision_note,
+    'body', p.body, 'files', p.files, 'decision_note', p.decision_note, 'flow', p.flow,
+    'pinned_by', p.pinned_by, 'edited_by', p.edited_by, 'closed_by', p.closed_by,
+    'can_decide', p.status = 'pending' and app.can_act(p.flow, p.author_id, v_me.id),
+    'can_override', p.status = 'pending' and v_me.is_super and not app.can_act(p.flow, p.author_id, v_me.id),
+    'waiting', case when p.status = 'pending' then app.waiting_for(p.flow, p.author_id) else '[]'::jsonb end,
     'thread', (select coalesce(jsonb_agg(jsonb_build_object('id', c.id, 'body', c.body, 'files', c.files, 'created_at', c.created_at, 'author', app.person_json(c.author_id)) order by c.created_at), '[]'::jsonb)
                from public.post_comments c where c.post_id = p.id),
     -- Hanya HR yang melihat siapa saja yang belum membaca
@@ -2150,7 +3231,7 @@ $$;
 create or replace function app.announce_post(p public.posts, p_except uuid)
 returns void language sql volatile security definer set search_path = '' as $$
   insert into public.notifications (employee_id, title, body, link)
-  select e.id, 'Informasi Baru', p.title, '#/informasi/' || p.id
+  select e.id, 'Informasi Baru', p.title || '. Dari ' || (app.identity(p.author_id) ->> 'name'), '#/informasi/' || p.id
   from public.employees e
   where e.status = 'active' and e.user_id is not null and e.id <> p.author_id and e.id <> p_except
 $$;
@@ -2187,6 +3268,8 @@ declare
   v_old public.posts;
   v_row public.posts;
   v_files jsonb;
+  v_flow jsonb;
+  v_status text;
 begin
   if length(trim(coalesce(p ->> 'title', ''))) not between 3 and 120 then
     raise exception 'Tulis judul 3 sampai 120 huruf.';
@@ -2199,32 +3282,43 @@ begin
     if v_old.id is null or not (v_admin or (v_old.author_id = v_me.id and v_old.status <> 'published')) then
       raise exception 'Tulisan ini tidak bisa Anda ubah.' using errcode = '42501';
     end if;
-  elsif not v_admin and (select count(*) from public.posts where author_id = v_me.id and status = 'pending') >= 5 then
-    raise exception 'Masih ada 5 tulisan Anda yang menunggu persetujuan HR. Tunggu keputusannya dulu.';
+  elsif (select count(*) from public.posts where author_id = v_me.id and status = 'pending') >= 5 then
+    raise exception 'Masih ada 5 tulisan Anda yang menunggu persetujuan. Tunggu keputusannya dulu.';
   end if;
   v_files := app.clean_files(p -> 'files', v_me.id, v_old.files);
 
+  -- Tulisan baru, dan tulisan yang diperbaiki penulisnya, melewati alur persetujuan dari awal
+  if v_old.id is null or v_old.author_id = v_me.id and v_old.status <> 'published' then
+    v_flow := app.new_flow(v_me.id, 'informasi', true);
+    if app.can_act(v_flow, v_me.id, v_me.id, true) then
+      v_flow := app.decide_flow(v_flow, v_me.id, true, '', true);
+    end if;
+    v_status := case when app.flow_result(v_flow) = 'approved' then 'published' else 'pending' end;
+  else
+    v_flow := v_old.flow;
+    v_status := v_old.status;
+  end if;
+
   if v_old.id is null then
-    insert into public.posts (author_id, category, title, body, files, comments_open, status, published_at)
+    insert into public.posts (author_id, category, title, body, files, comments_open, flow, status, published_at)
     values (v_me.id, coalesce(p ->> 'category', 'umum'), trim(p ->> 'title'), trim(p ->> 'body'), v_files, coalesce((p ->> 'comments_open')::boolean, true),
-            case when v_admin then 'published' else 'pending' end, case when v_admin then now() end)
+            v_flow, v_status, case when v_status = 'published' then now() end)
     returning * into v_row;
   else
     update public.posts
     set category = coalesce(p ->> 'category', category), title = trim(p ->> 'title'), body = trim(p ->> 'body'), files = v_files,
-        comments_open = coalesce((p ->> 'comments_open')::boolean, comments_open),
-        edited_at = case when status = 'published' then now() end,
-        -- Penulis memperbaiki tulisan yang ditolak: masuk antrean persetujuan lagi
-        status = case when v_admin then status else 'pending' end,
-        decision_note = case when v_admin then decision_note else '' end
+        comments_open = coalesce((p ->> 'comments_open')::boolean, comments_open), flow = v_flow, status = v_status,
+        published_at = coalesce(published_at, case when v_status = 'published' then now() end),
+        edited_at = case when status = 'published' then now() end, edited_by = case when status = 'published' or author_id <> v_me.id then app.signature() end,
+        decision_note = case when v_status = 'rejected' then decision_note else '' end
     where id = v_old.id
     returning * into v_row;
   end if;
 
-  if v_old.id is null and v_admin then
+  if v_row.status = 'published' and v_old.status is distinct from 'published' then
     perform app.announce_post(v_row, v_me.id);
-  elsif not v_admin and v_old.status is distinct from 'pending' then
-    perform app.notify_hr(v_me.id, 'Informasi Menunggu Persetujuan', v_me.full_name || ', ' || v_row.title, '#/informasi/' || v_row.id);
+  elsif v_row.status = 'pending' and v_old.status is distinct from 'pending' then
+    perform app.notify_step(v_row.flow, v_me.id, 'Informasi Menunggu Persetujuan', v_me.full_name || ', ' || v_row.title, '#/informasi/' || v_row.id);
   end if;
   return v_row;
 end
@@ -2233,38 +3327,54 @@ $$;
 create or replace function public.decide_post(p_post uuid, p_approve boolean, p_note text default '')
 returns void language plpgsql volatile security definer set search_path = '' as $$
 declare
-  v_me public.employees := app.require_admin();
+  v_me public.employees := app.current_employee();
   v_note text := trim(coalesce(p_note, ''));
+  v_link text := '#/informasi/' || p_post;
   v_row public.posts;
+  v_flow jsonb;
+  v_status text;
 begin
   if not p_approve and length(v_note) < 3 then
     raise exception 'Tulis alasan penolakan supaya penulisnya tahu.';
   end if;
-  update public.posts
-  set status = case when p_approve then 'published' else 'rejected' end, published_at = case when p_approve then now() end,
-      decided_by = v_me.id, decided_at = now(), decision_note = v_note
-  where id = p_post and status = 'pending'
-  returning * into v_row;
+  select * into v_row from public.posts where id = p_post and status = 'pending' for update;
   if v_row.id is null then
     raise exception 'Tulisan ini sudah diputuskan atau dihapus.';
   end if;
-  update public.notifications set read_at = now() where link = '#/informasi/' || p_post and read_at is null;
-  if v_row.author_id <> v_me.id then
+  v_flow := app.decide_flow(v_row.flow, v_row.author_id, p_approve, v_note);
+  v_status := case app.flow_result(v_flow) when 'approved' then 'published' else app.flow_result(v_flow) end;
+  update public.posts
+  set flow = v_flow, status = v_status, published_at = case when v_status = 'published' then now() end,
+      decided_by = case when v_status <> 'pending' then v_me.id end, decided_at = case when v_status <> 'pending' then now() end, decision_note = v_note
+  where id = p_post returning * into v_row;
+
+  update public.notifications set read_at = now() where link = v_link and employee_id <> v_row.author_id and read_at is null;
+  if v_status = 'pending' then
+    perform app.notify_step(v_flow, v_row.author_id, 'Informasi Menunggu Persetujuan', v_row.title, v_link);
+  elsif v_row.author_id <> v_me.id then
     perform app.notify(v_row.author_id, case when p_approve then 'Informasi Anda Sudah Tampil' else 'Informasi Ditolak' end,
-      v_row.title || case when v_note <> '' then '. ' || v_note else '' end, '#/informasi/' || p_post);
+      v_row.title || case when p_approve then '. Disetujui ' else '. Oleh ' end || app.last_signer(v_flow) || case when v_note <> '' then '. ' || v_note else '' end, v_link);
   end if;
-  if p_approve then
+  if v_status = 'published' then
     perform app.announce_post(v_row, v_me.id);
   end if;
 end
 $$;
 
--- Sematkan di atas, atau tutup komentarnya
-create or replace function public.set_post(p_post uuid, p_pinned boolean default null, p_comments_open boolean default null)
+-- Sematkan di atas sampai waktu tertentu atau selamanya, atau tutup komentarnya
+create or replace function public.set_post(p_post uuid, p_pinned boolean default null, p_comments_open boolean default null, p_until timestamptz default null)
 returns void language plpgsql volatile security definer set search_path = '' as $$
 begin
   perform app.require_admin();
-  update public.posts set pinned = coalesce(p_pinned, pinned), comments_open = coalesce(p_comments_open, comments_open) where id = p_post;
+  if p_pinned and p_until <= now() then
+    raise exception 'Batas waktu sematan harus setelah sekarang.';
+  end if;
+  update public.posts
+  set pinned = coalesce(p_pinned, pinned), pinned_until = case when p_pinned is null then pinned_until when p_pinned then p_until end,
+      pinned_by = case when p_pinned is null then pinned_by when p_pinned then app.signature() end,
+      comments_open = coalesce(p_comments_open, comments_open),
+      closed_by = case when p_comments_open is null then closed_by when not p_comments_open then app.signature() end
+  where id = p_post;
 end
 $$;
 
@@ -2332,6 +3442,12 @@ returns boolean language sql stable security definer set search_path = '' as $$
                where c.files @> jsonb_build_array(jsonb_build_object('path', p_path)) and p.status = 'published'))
 $$;
 
+-- Lampiran pengajuan terbaca oleh orang yang ikut menyetujuinya
+create or replace function app.is_request_file(p_path text)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.leave_requests r where r.attachment_path = p_path and app.in_flow(r.flow, r.employee_id, app.me()))
+$$;
+
 -- File yang masih dipakai tulisan atau komentar tidak bisa dihapus pengunggahnya
 create or replace function app.is_used_file(p_path text)
 returns boolean language sql stable security definer set search_path = '' as $$
@@ -2340,14 +3456,21 @@ returns boolean language sql stable security definer set search_path = '' as $$
 $$;
 
 -- Payroll -----------------------------------------------------------------------------------------------------------------------
+--  Tambahkan satu langkah ke jejak periode. Hitung ulang berturut-turut oleh orang yang sama cukup dicatat sekali.
+create or replace function app.add_trail(p_trail jsonb, p_act text)
+returns jsonb language sql stable security definer set search_path = '' as $$
+  select case when p_trail -> -1 ->> 'act' = p_act and p_trail -> -1 ->> 'id' = (app.me())::text then p_trail - -1 else p_trail end
+         || (app.signature() || jsonb_build_object('act', p_act))
+$$;
+
 create or replace function public.open_payroll_period(p_month date, p_start date, p_end date, p_pay_date date default null)
 returns public.payroll_periods language plpgsql volatile security definer set search_path = '' as $$
 declare
   v_row public.payroll_periods;
 begin
   perform app.require_admin();
-  insert into public.payroll_periods (period_month, start_date, end_date, pay_date)
-  values (date_trunc('month', p_month)::date, p_start, p_end, p_pay_date)
+  insert into public.payroll_periods (period_month, start_date, end_date, pay_date, trail)
+  values (date_trunc('month', p_month)::date, p_start, p_end, p_pay_date, app.add_trail('[]'::jsonb, 'open'))
   on conflict (period_month) do nothing;
   select * into v_row from public.payroll_periods where period_month = date_trunc('month', p_month)::date;
   return v_row;
@@ -2381,21 +3504,21 @@ begin
     raise exception 'Periode % sudah ditutup. Buka kembali periodenya untuk mengubah slip gaji.', app.fmt_month(v_period.period_month);
   end if;
 
-  insert into public.payslips (period_id, employee_id, employee, attendance, overtime, income, deductions, employer, tax, overrides, notes)
+  insert into public.payslips (period_id, employee_id, employee, attendance, overtime, income, deductions, employer, tax, overrides, notes, lines)
   select p_period, r.employee_id, r.employee, r.attendance, coalesce(r.overtime, '[]'::jsonb), r.income, r.deductions,
-         coalesce(r.employer, '{}'::jsonb), coalesce(r.tax, '{}'::jsonb), coalesce(r.overrides, '{}'::jsonb), coalesce(r.notes, '')
+         coalesce(r.employer, '{}'::jsonb), coalesce(r.tax, '{}'::jsonb), coalesce(r.overrides, '{}'::jsonb), coalesce(r.notes, ''), coalesce(r.lines, '[]'::jsonb)
   from jsonb_to_recordset(p_rows) as r (
-    employee_id uuid, employee jsonb, attendance jsonb, overtime jsonb, income jsonb, deductions jsonb, employer jsonb, tax jsonb, overrides jsonb, notes text
+    employee_id uuid, employee jsonb, attendance jsonb, overtime jsonb, income jsonb, deductions jsonb, employer jsonb, tax jsonb, overrides jsonb, notes text, lines jsonb
   )
   on conflict (period_id, employee_id) do update
     set employee = excluded.employee, attendance = excluded.attendance, overtime = excluded.overtime, income = excluded.income,
-        deductions = excluded.deductions, employer = excluded.employer, tax = excluded.tax, overrides = excluded.overrides, notes = excluded.notes;
+        deductions = excluded.deductions, employer = excluded.employer, tax = excluded.tax, overrides = excluded.overrides, notes = excluded.notes, lines = excluded.lines;
   get diagnostics v_count = row_count;
 
   if p_replace then
     delete from public.payslips
     where period_id = p_period and employee_id not in (select (x ->> 'employee_id')::uuid from jsonb_array_elements(p_rows) x);
-    update public.payroll_periods set calculated_at = now() where id = p_period;
+    update public.payroll_periods set calculated_at = now(), trail = app.add_trail(trail, 'count') where id = p_period;
   end if;
   return v_count;
 end
@@ -2421,20 +3544,20 @@ begin
       select (o ->> 'id')::uuid from public.payslips s cross join lateral jsonb_array_elements(s.overtime) o where s.period_id = p_period
     );
     update public.payroll_periods
-    set status = 'final', finalized_at = now(), finalized_by = v_me.id, pay_date = coalesce(p_pay_date, pay_date)
+    set status = 'final', finalized_at = now(), finalized_by = v_me.id, pay_date = coalesce(p_pay_date, pay_date), trail = app.add_trail(trail, 'final')
     where id = p_period returning * into v_period;
     insert into public.notifications (employee_id, title, body, link)
-    select s.employee_id, 'Slip Gaji ' || app.fmt_month(v_period.period_month), 'Slip gaji Anda sudah terbit.', '#/slip/' || s.id
+    select s.employee_id, 'Slip Gaji ' || app.fmt_month(v_period.period_month), 'Slip gaji Anda sudah terbit. Diterbitkan ' || v_me.full_name || ', HR.', '#/slip/' || s.id
     from public.payslips s join public.employees e on e.id = s.employee_id
     where s.period_id = p_period and e.user_id is not null;
   elsif v_period.status = 'final' and p_status = 'paid' then
-    update public.payroll_periods set status = 'paid', paid_at = now(), pay_date = coalesce(p_pay_date, pay_date)
+    update public.payroll_periods set status = 'paid', paid_at = now(), pay_date = coalesce(p_pay_date, pay_date), trail = app.add_trail(trail, 'paid')
     where id = p_period returning * into v_period;
   elsif v_period.status = 'paid' and p_status = 'final' then
-    update public.payroll_periods set status = 'final', paid_at = null where id = p_period returning * into v_period;
+    update public.payroll_periods set status = 'final', paid_at = null, trail = app.add_trail(trail, 'unpaid') where id = p_period returning * into v_period;
   elsif v_period.status = 'final' and p_status = 'draft' then
     update public.overtime_requests set period_id = null where period_id = p_period;
-    update public.payroll_periods set status = 'draft', finalized_at = null, finalized_by = null where id = p_period returning * into v_period;
+    update public.payroll_periods set status = 'draft', finalized_at = null, finalized_by = null, trail = app.add_trail(trail, 'reopen') where id = p_period returning * into v_period;
   else
     raise exception 'Perubahan status periode tidak bisa dilakukan.';
   end if;
@@ -2473,7 +3596,7 @@ begin
                 where s.period_id = p.id and d.bank_account_no = ''),
     'no_salary', (select count(*) from public.employees e join public.employee_salaries d on d.employee_id = e.id
                   where e.join_date <= p.end_date and (e.status = 'active' or e.resign_date >= p.start_date)
-                    and d.basic_salary + d.position_allowance + d.performance + d.housing + d.meal + d.service = 0),
+                    and d.basic_salary + d.position_allowance + d.performance + d.housing + d.meal + d.service = 0 and d.extra = '{}'::jsonb),
     -- Keluar sebelum hak cutinya terbit, padahal sudah memakai cuti pinjaman
     'borrowed_leave', (select count(*) from public.employees e cross join public.company_settings c
                        where c.id = 1 and e.resign_date between p.start_date and p.end_date
@@ -2483,12 +3606,13 @@ begin
     'earlier_draft', (select count(*) from public.payroll_periods x
                       where x.status = 'draft' and x.period_month < p.period_month and extract(year from x.period_month) = extract(year from p.period_month)),
     'stale', p.calculated_at is not null and (
-      exists (select 1 from public.attendance a where a.work_date between p.start_date and p.end_date and a.updated_at > p.calculated_at)
+      coalesce(p.calendar_at > p.calculated_at, false)
+      or exists (select 1 from public.attendance a where a.work_date between p.start_date and p.end_date and a.updated_at > p.calculated_at)
       or exists (select 1 from public.overtime_requests r where r.work_date <= p.end_date and r.decided_at > p.calculated_at)
       or exists (select 1 from public.employees e where e.updated_at > p.calculated_at)
       or exists (select 1 from public.employee_salaries e where e.updated_at > p.calculated_at)
       or exists (select 1 from public.employee_details e where e.updated_at > p.calculated_at)
-      or exists (select 1 from public.company_settings c where c.updated_at > p.calculated_at)
+      or (select r.updated_at > p.calculated_at from public.payroll_rules r where r.start_month <= p.period_month order by r.start_month desc limit 1)
       or exists (select 1 from public.work_schedules w where w.updated_at > p.calculated_at and w.start_date <= p.end_date and coalesce(w.end_date, 'infinity') >= p.start_date)
     )
   );
@@ -2525,20 +3649,26 @@ alter table public.audit_logs             enable row level security;
 alter table public.posts                  enable row level security;
 alter table public.post_comments          enable row level security;
 alter table public.post_reads             enable row level security;
+alter table public.payroll_rules          enable row level security;
+alter table public.approval_flows         enable row level security;
+alter table public.day_plans              enable row level security;
+alter table public.employee_days          enable row level security;
 
 revoke all on
   public.company_settings, public.departments, public.employees, public.employee_details, public.employee_salaries, public.employee_documents,
   public.work_schedules, public.work_hours, public.holidays, public.leave_types, public.leave_quotas, public.leave_requests, public.attendance, public.attendance_corrections,
-  public.payroll_periods, public.overtime_requests, public.payslips, public.notifications, public.audit_logs, public.posts, public.post_comments, public.post_reads
+  public.payroll_periods, public.overtime_requests, public.payslips, public.notifications, public.audit_logs, public.posts, public.post_comments, public.post_reads,
+  public.payroll_rules, public.approval_flows, public.day_plans, public.employee_days
 from public, anon, authenticated;
 
 grant select on
   public.company_settings, public.departments, public.employees, public.employee_details, public.employee_salaries, public.employee_documents,
   public.work_schedules, public.work_hours, public.holidays, public.leave_types, public.leave_quotas, public.leave_requests, public.attendance, public.attendance_corrections,
-  public.payroll_periods, public.overtime_requests, public.payslips, public.notifications, public.audit_logs, public.posts, public.post_comments, public.post_reads
+  public.payroll_periods, public.overtime_requests, public.payslips, public.notifications, public.audit_logs, public.posts, public.post_comments, public.post_reads,
+  public.payroll_rules, public.approval_flows, public.day_plans
 to authenticated;
 grant update on public.company_settings to authenticated;
-grant insert, update, delete on public.departments, public.holidays, public.leave_types, public.leave_quotas to authenticated;
+grant insert, update, delete on public.departments, public.holidays, public.leave_types, public.leave_quotas, public.payroll_rules to authenticated;
 grant delete on public.attendance to authenticated;
 grant insert, delete on public.employee_documents to authenticated;
 grant update (read_at) on public.notifications to authenticated;
@@ -2546,7 +3676,8 @@ grant update (read_at) on public.notifications to authenticated;
 grant all on
   public.company_settings, public.departments, public.employees, public.employee_details, public.employee_salaries, public.employee_documents,
   public.work_schedules, public.work_hours, public.holidays, public.leave_types, public.leave_quotas, public.leave_requests, public.attendance, public.attendance_corrections,
-  public.payroll_periods, public.overtime_requests, public.payslips, public.notifications, public.audit_logs, public.posts, public.post_comments, public.post_reads
+  public.payroll_periods, public.overtime_requests, public.payslips, public.notifications, public.audit_logs, public.posts, public.post_comments, public.post_reads,
+  public.payroll_rules, public.approval_flows, public.day_plans, public.employee_days
 to service_role;
 
 -- Data acuan: semua karyawan aktif boleh membaca, hanya HR yang mengubah
@@ -2585,6 +3716,24 @@ drop policy if exists ubah on public.leave_types;
 create policy ubah on public.leave_types for update to authenticated using ((select app.is_admin())) with check ((select app.is_admin()));
 drop policy if exists hapus on public.leave_types;
 create policy hapus on public.leave_types for delete to authenticated using ((select app.is_admin()));
+
+-- Aturan gaji terbaca semua karyawan, supaya slip dan perkiraan lemburnya bisa dijelaskan
+drop policy if exists baca on public.payroll_rules;
+create policy baca on public.payroll_rules for select to authenticated using ((select app.me()) is not null);
+drop policy if exists tambah on public.payroll_rules;
+create policy tambah on public.payroll_rules for insert to authenticated with check ((select app.is_admin()));
+drop policy if exists ubah on public.payroll_rules;
+create policy ubah on public.payroll_rules for update to authenticated using ((select app.is_admin())) with check ((select app.is_admin()));
+drop policy if exists hapus on public.payroll_rules;
+create policy hapus on public.payroll_rules for delete to authenticated
+  using ((select app.is_admin()) and start_month > (select app.first_rules()));
+
+-- Template persetujuan: HR membaca, Super Admin mengubah lewat save_flow
+-- Hari khusus tiap orang dibaca lewat special_days, yang menyaring milik siapa
+drop policy if exists baca on public.day_plans;
+create policy baca on public.day_plans for select to authenticated using ((select app.is_admin()));
+drop policy if exists baca on public.approval_flows;
+create policy baca on public.approval_flows for select to authenticated using ((select app.is_admin()));
 
 -- Data karyawan
 drop policy if exists baca on public.employees;
@@ -2664,7 +3813,7 @@ create policy baca on public.post_reads for select to authenticated
 
 -- Hak menjalankan fungsi: tutup semuanya dulu, lalu buka satu per satu
 revoke execute on all functions in schema app from public, anon, authenticated;
-grant execute on function app.today(), app.is_workday(date), app.workdays(date, date), app.joint_leave(date, date), app.me(), app.is_admin(), app.team_ids(), app.is_public_file(text), app.is_used_file(text) to authenticated;
+grant execute on function app.today(), app.workdays(date, date), app.calendar(date, date, uuid[]), app.quota_days(date, date, uuid[]), app.me(), app.is_admin(), app.team_ids(), app.is_public_file(text), app.is_used_file(text), app.is_request_file(text), app.first_rules() to authenticated;
 
 do $grants$
 declare
@@ -2672,8 +3821,9 @@ declare
   c_public constant text[] := array['app_status', 'check_activation'];
   c_user constant text[] := array[
     'bootstrap', 'update_my_profile', 'clock_in', 'clock_out', 'leave_balances', 'submit_leave', 'submit_overtime', 'submit_correction',
-    'decide_request', 'cancel_request', 'save_attendance', 'missing_attendance', 'mark_absent', 'attendance_summary', 'attendance_matrix',
-    'daily_stats', 'save_schedule', 'delete_schedule', 'save_employee', 'import_employees', 'delete_employee', 'issue_activation_codes', 'reset_access', 'open_payroll_period',
+    'request_feed', 'open_request', 'decide_request', 'cancel_request', 'save_flow', 'delete_flow', 'preview_flow',
+    'feedback_feed', 'open_feedback', 'send_feedback', 'reply_feedback', 'set_feedback', 'delete_feedback', 'hr_names', 'save_attendance', 'missing_attendance', 'mark_absent', 'attendance_summary', 'attendance_matrix',
+    'daily_stats', 'special_days', 'save_day_plan', 'delete_day_plan', 'place_employees', 'save_schedule', 'delete_schedule', 'save_employee', 'import_employees', 'delete_employee', 'issue_activation_codes', 'reset_access', 'open_payroll_period',
     'payroll_overtime', 'save_payslips', 'set_payroll_status', 'delete_payroll_period', 'payroll_checks',
     'post_feed', 'open_post', 'save_post', 'decide_post', 'set_post', 'delete_post', 'add_comment', 'delete_comment'
   ];
@@ -2709,6 +3859,7 @@ create policy peoplehub_lampiran_baca on storage.objects for select to authentic
     or (storage.foldername(name))[1] = any ((select app.team_ids())::text[])
     or ((storage.foldername(name))[1] in ('dokumen', 'informasi') and (storage.foldername(name))[2] = (select app.me())::text)
     or ((storage.foldername(name))[1] = 'informasi' and app.is_public_file(name))
+    or app.is_request_file(name)
   ));
 drop policy if exists peoplehub_lampiran_unggah on storage.objects;
 create policy peoplehub_lampiran_unggah on storage.objects for insert to authenticated
@@ -2724,6 +3875,14 @@ create policy peoplehub_lampiran_hapus on storage.objects for delete to authenti
     or ((storage.foldername(name))[1] = 'informasi' and (storage.foldername(name))[2] = (select app.me())::text and not app.is_used_file(name))
   ));
 
+-- Logo perusahaan. Bucket ini publik karena logonya juga tampil di layar masuk, dan hanya HR yang bisa mengisinya.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('merek', 'merek', true, 1048576, array['image/png'])
+on conflict (id) do nothing;
+drop policy if exists peoplehub_merek on storage.objects;
+create policy peoplehub_merek on storage.objects for all to authenticated
+  using (bucket_id = 'merek' and (select app.is_admin())) with check (bucket_id = 'merek' and (select app.is_admin()));
+
 
 -- ----------------------------------------------------------------------------
 --  9. REALTIME: perubahan langsung tampil di layar pengguna lain
@@ -2735,7 +3894,7 @@ begin
   if not exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
     create publication supabase_realtime;
   end if;
-  foreach t in array array['attendance', 'leave_requests', 'overtime_requests', 'attendance_corrections', 'notifications', 'payroll_periods', 'company_settings', 'work_schedules', 'holidays', 'posts', 'post_comments'] loop
+  foreach t in array array['attendance', 'leave_requests', 'overtime_requests', 'attendance_corrections', 'notifications', 'payroll_periods', 'company_settings', 'work_schedules', 'holidays', 'posts', 'post_comments', 'payroll_rules', 'departments', 'day_plans'] loop
     if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
       execute format('alter publication supabase_realtime add table public.%I', t);
     end if;
@@ -2777,34 +3936,66 @@ from s cross join (values
   (5, time '11:45', time '17:15')
 ) as d (weekday, lunch_start, work_end);
 
--- Kebijakan payroll. Kunci baru ditambahkan, pilihan yang sudah diubah HR tidak ditimpa.
-update public.company_settings
-set payroll_policy = '{
+-- Aturan gaji awal memakai angka resmi pemerintah, isinya sama dengan OFFICIAL di assets/js/domain/rules.js. Tahun 2026
+-- hanya berbeda upah minimumnya.
+insert into public.payroll_rules (start_month, rules)
+select x.start_month, r.rules || jsonb_build_object('wage', r.rules -> 'wage' || x.wage)
+from (values
+  (date '2026-01-01', '{"minimum": 2880798, "label": "UMK Kabupaten Cirebon 2026"}'::jsonb),
+  (date '2027-01-01', '{}'::jsonb)
+) as x (start_month, wage)
+cross join (select $json${
   "cutoff_day": 0,
-  "overtime_base": "basic",
-  "overtime_divisor": 173,
-  "overtime_holiday": "flat",
-  "overtime_meal_amount": 15000,
-  "overtime_meal_hours": 2,
-  "premium_void_absent": true,
-  "premium_void_late": false,
-  "absence_deduction": true,
-  "daily_divisor": 21,
-  "late_deduction": "none",
-  "late_deduction_amount": 0,
-  "bpjs_health_rate": 1,
-  "bpjs_health_company": 4,
-  "bpjs_health_cap": 12000000,
-  "bpjs_jht_rate": 2,
-  "bpjs_jht_company": 3.7,
-  "bpjs_jp_rate": 1,
-  "bpjs_jp_company": 2,
-  "bpjs_jp_cap": 11086300,
-  "bpjs_jkk_company": 0.24,
-  "bpjs_jkm_company": 0.3,
-  "tax_method": "ter"
-}'::jsonb || payroll_policy
-where id = 1;
+  "components": [
+    {"key": "basicSalary", "label": "Basic Salary", "note": "Gaji Pokok", "group": "income", "active": true, "tax": true, "method": "monthly", "source": "basic_salary", "fixed": true},
+    {"key": "positionAllowance", "label": "Position Allow.", "note": "Tunjangan Jabatan", "group": "income", "active": true, "tax": true, "method": "monthly", "source": "position_allowance", "fixed": true},
+    {"key": "performance", "label": "Performance", "note": "Tunjangan Performa", "group": "income", "active": true, "tax": true, "method": "monthly", "source": "performance"},
+    {"key": "housing", "label": "Housing", "note": "Tunjangan Perumahan", "group": "income", "active": true, "tax": true, "method": "monthly", "source": "housing", "fixed": true},
+    {"key": "meal", "label": "Meal Allow.", "note": "Uang Makan", "group": "income", "active": true, "tax": true, "method": "daily", "source": "meal", "days": ["hadir", "setengah_hari", "dinas", "training"]},
+    {"key": "attendance", "label": "Attendance", "note": "Premi Kehadiran", "group": "income", "active": true, "tax": true, "method": "premium", "source": "attendance_premium", "void_absent": true, "void_late": false},
+    {"key": "service", "label": "Service Allow.", "note": "Tunjangan Service", "group": "income", "active": true, "tax": true, "method": "monthly", "source": "service"},
+    {"key": "overtime", "label": "Overtime", "note": "Lembur Hari Kerja", "group": "income", "active": true, "tax": true, "method": "system"},
+    {"key": "holidayWork", "label": "Holiday Work", "note": "Lembur Hari Libur", "group": "income", "active": true, "tax": true, "method": "system"},
+    {"key": "holidayOT", "label": "Holiday OT", "note": "Lembur Hari Libur Di Atas Jam Normal", "group": "income", "active": true, "tax": true, "method": "system"},
+    {"key": "otMeal", "label": "OT Meal", "note": "Uang Makan Lembur", "group": "income", "active": true, "tax": true, "method": "system"},
+    {"key": "lateComing", "label": "Late Coming", "note": "", "group": "income", "active": true, "tax": true, "method": "manual"},
+    {"key": "bizTrip", "label": "Biz Trip", "note": "Perjalanan Dinas", "group": "income", "active": true, "tax": true, "method": "manual"},
+    {"key": "incentive", "label": "Incentive", "note": "Insentif", "group": "income", "active": true, "tax": true, "method": "manual"},
+    {"key": "bonus", "label": "Bonus", "note": "", "group": "income", "active": true, "tax": true, "method": "manual"},
+    {"key": "thr", "label": "THR", "note": "Tunjangan Hari Raya", "group": "income", "active": true, "tax": true, "method": "manual"},
+    {"key": "reimbursement", "label": "Reimbursement", "note": "Penggantian Biaya", "group": "income", "active": true, "tax": false, "method": "manual"},
+    {"key": "adjustment", "label": "Adjustment", "note": "Penyesuaian", "group": "income", "active": true, "tax": true, "method": "manual", "signed": true},
+    {"key": "emben", "label": "EMBEN", "note": "", "group": "income", "active": true, "tax": true, "method": "manual"},
+    {"key": "taxAllowance", "label": "Tax Allowance", "note": "Tunjangan PPh 21 Dari Perusahaan", "group": "income", "active": true, "tax": true, "method": "system"},
+    {"key": "taxGovernment", "label": "PPh 21 DTP", "note": "PPh 21 Ditanggung Pemerintah", "group": "income", "active": true, "tax": false, "method": "system"},
+    {"key": "bpjsHealth", "label": "BPJS Health", "note": "BPJS Kesehatan", "group": "deduction", "active": true, "method": "system"},
+    {"key": "bpjsJht", "label": "BPJS JHT", "note": "Jaminan Hari Tua", "group": "deduction", "active": true, "method": "system"},
+    {"key": "bpjsJp", "label": "BPJS JP", "note": "Jaminan Pensiun", "group": "deduction", "active": true, "method": "system"},
+    {"key": "pph21", "label": "Income Tax (PPh21)", "note": "Pajak Penghasilan", "group": "deduction", "active": true, "method": "system", "signed": true},
+    {"key": "absenceDed", "label": "Absence Deduction", "note": "Alfa Dan Izin Tidak Dibayar", "group": "deduction", "active": true, "method": "system", "wage": true},
+    {"key": "lateDed", "label": "Late Deduction", "note": "Potongan Telat", "group": "deduction", "active": true, "method": "system", "wage": true},
+    {"key": "attendanceDed", "label": "Attendance Ded.", "note": "Potongan Kehadiran Lain", "group": "deduction", "active": true, "method": "manual", "wage": true},
+    {"key": "otherDed", "label": "Other", "note": "Potongan Lain", "group": "deduction", "active": true, "method": "manual"}
+  ],
+  "wage": {"minimum": 3181908, "label": "UMK Kabupaten Cirebon 2027", "basic_share": 75, "deduction_cap": 50},
+  "overtime": {"base": "fixed", "divisor": 173, "floor": 75, "workday": [[1, 1.5], [null, 2]], "holiday5": [[8, 2], [1, 3], [null, 4]], "holiday6": [[7, 2], [1, 3], [null, 4]], "holiday6_short": [[5, 2], [1, 3], [null, 4]], "step": 0, "max_day": 4, "max_week": 18, "limit": "warn", "meal_amount": 15000, "meal_hours": 2},
+  "attendance": {"absence": true, "divisor": 0, "late": "none", "late_amount": 0},
+  "bpjs": {"health": 1, "health_company": 4, "health_cap": 12000000, "health_floor": true, "jht": 2, "jht_company": 3.7, "jp": 1, "jp_company": 2, "jp_cap": 11086300, "jkk_company": 0.24, "jkm_company": 0.3},
+  "thr": {"from_months": 1, "full_months": 12},
+  "tax": {"method": "auto", "bearer": "employee", "policy": "pmk168", "custom": []},
+  "slip": {"calendar": true, "employer": true, "note": ""}
+}$json$::jsonb as rules) r
+where not exists (select 1 from public.payroll_rules);
+
+-- Template persetujuan bawaan. Tahapnya bisa diubah Super Admin, tetapi templatenya tidak bisa dihapus.
+insert into public.approval_flows (name, kinds, steps, built_in)
+select x.name, x.kinds, x.steps::jsonb, true
+from (values
+  ('Semua Pengajuan', '{}'::text[], '[{"name": "Atasan Atau HR", "mode": "any", "approvers": [{"type": "manager"}, {"type": "hr"}]}]'),
+  ('Pinjam Cuti', '{pinjam_cuti}', '[{"name": "HR", "mode": "any", "approvers": [{"type": "hr"}]}]'),
+  ('Informasi', '{informasi}', '[{"name": "HR", "mode": "any", "approvers": [{"type": "hr"}]}]')
+) as x (name, kinds, steps)
+where not exists (select 1 from public.approval_flows f where f.built_in);
 
 -- Jenis cuti & izin. Lama hari cuti khusus mengikuti UU 27/2026 Pasal 118-124 dan 149.
 insert into public.leave_types
@@ -2894,7 +4085,7 @@ on conflict (holiday_date) do nothing;
 -- ----------------------------------------------------------------------------
 --  12. SELESAI: tampilkan kode setup untuk admin pertama
 -- ----------------------------------------------------------------------------
-insert into app.meta (schema_version) values (2)
+insert into app.meta (schema_version) values (3)
 on conflict (id) do update set schema_version = excluded.schema_version;
 
 create or replace function app.new_setup_code()

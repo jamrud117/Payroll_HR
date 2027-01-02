@@ -1,63 +1,152 @@
-import { $, html } from '../../core/dom.js';
-import { app } from '../../core/store.js';
-import { savePolicy } from '../../services/settings.js';
-import { field, money, section, select, toggle, validate } from '../../ui/form.js';
-import { toast } from '../../ui/toast.js';
-import { settingsPage } from './layout.js';
+// Aturan penggajian. Setiap aturan berlaku mulai bulan tertentu sampai ada aturan yang lebih baru,
+// jadi perubahan peraturan pemerintah cukup dibuat sebagai aturan baru dan gaji bulan lama tidak ikut berubah.
 
-const CUTOFF = [[0, 'Akhir Bulan'], ...Array.from({ length: 28 }, (_, i) => [i + 1, `Tanggal ${i + 1}`])];
-const NUMBERS = ['cutoff_day', 'overtime_divisor', 'overtime_meal_hours', 'daily_divisor', 'bpjs_health_rate', 'bpjs_health_company', 'bpjs_jht_rate', 'bpjs_jht_company', 'bpjs_jp_rate', 'bpjs_jp_company', 'bpjs_jkk_company', 'bpjs_jkm_company'];
+import { $, html } from '../../core/dom.js';
+import { thisMonth } from '../../core/clock.js';
+import { addMonths } from '../../core/date.js';
+import { decimal, monthLong } from '../../core/format.js';
+import { isCustom, OFFICIAL, setAt, valueAt } from '../../domain/rules.js';
+import { listFullEmployees } from '../../services/employees.js';
+import { deleteRules, listRules, rulesAt, saveRules } from '../../services/rules.js';
+import { confirmDialog, formDialog } from '../../ui/dialog.js';
+import { field, optionList, parseMoney, validate } from '../../ui/form.js';
+import { icon } from '../../ui/icon.js';
+import { toast } from '../../ui/toast.js';
+import { stamps } from '../../ui/trail.js';
+import { settingsPage } from './layout.js';
+import { attendance, bpjs, overtime, period, wage } from './rules/basics.js';
+import { componentActions, components } from './rules/components.js';
+import { tax, taxActions, taxChecks } from './rules/tax.js';
+import { trial, trialResult } from './rules/trial.js';
+
+const TABS = {
+  komponen: ['Komponen', components], lembur: ['Lembur', overtime], kehadiran: ['Kehadiran', attendance], bpjs: ['BPJS', bpjs], pajak: ['Pajak', tax],
+  upah: ['Upah Minimum Dan THR', wage], periode: ['Periode Dan Slip', period], coba: ['Coba Hitung', trial],
+};
+const tabOf = ({ bagian }) => (bagian in TABS ? bagian : 'komponen');
 
 export default settingsPage('penggajian', {
-  view() {
-    const p = app.settings.payroll_policy;
-    const rate = (name, label, help) => field({ name, type: 'number', label, value: p[name], min: 0, max: 100, step: 0.01, suffix: '%', span: 6, required: true, help });
-    const count = (name, label, suffix, help) => field({ name, type: 'number', label, value: p[name], min: 1, max: 744, step: 'any', suffix, span: 6, required: true, help });
-    return html`<form data-do="simpan" novalidate><div class="form-cols"><div>
-      ${section('Periode', '', html`<div class="grid">${select({ name: 'cutoff_day', label: 'Tutup Buku Absensi', value: p.cutoff_day, options: CUTOFF, span: 6, help: 'Akhir bulan: gaji Januari memakai absensi 1 sampai 31 Januari. Tanggal 25: gaji Januari memakai absensi 26 Desember sampai 25 Januari.' })}</div>`)}
-      ${section('Lembur', 'Hari kerja: jam pertama 1,5 kali upah sejam, jam berikutnya 2 kali.', html`<div class="grid">
-        ${select({ name: 'overtime_base', label: 'Dasar Upah Sejam', value: p.overtime_base, options: [['basic', 'Gaji Pokok'], ['basic_fixed', 'Gaji Pokok + Tunjangan Jabatan']], span: 6, help: 'UU 27 Tahun 2026 Pasal 116 memakai upah pokok ditambah tunjangan tetap. Pilihan Gaji Pokok mengikuti kebiasaan perusahaan sebelumnya.' })}
-        ${count('overtime_divisor', 'Pembagi Upah Sejam', 'jam', 'Upah sejam = dasar upah dibagi angka ini. Angka resminya 173.')}
-        ${select({ name: 'overtime_holiday', label: 'Lembur Hari Libur', value: p.overtime_holiday, options: [['flat', 'Semua Jam 2 Kali'], ['tiered', 'Berjenjang 2, 3, Dan 4 Kali']], span: 6, help: 'Berjenjang sesuai UU 27 Tahun 2026 Pasal 125 untuk 5 hari kerja: jam ke-1 sampai ke-8 dibayar 2 kali, jam ke-9 dibayar 3 kali, jam ke-10 sampai ke-12 dibayar 4 kali.' })}
-        <div class="c-6"></div>
-        ${money({ name: 'overtime_meal_amount', label: 'Uang Makan Lembur', value: p.overtime_meal_amount, span: 6 })}
-        ${count('overtime_meal_hours', 'Dibayar Setiap', 'jam lembur', 'Dihitung dari jumlah jam lembur sebulan, dibulatkan ke bawah. Contoh: 5 jam dengan kelipatan 2 jam dibayar 2 kali.')}</div>`)}
-      ${section('Kehadiran', 'Cuti yang menggugurkan premi diatur di Cuti Dan Izin.', html`
-        ${toggle({ name: 'absence_deduction', label: 'Alfa Dan Izin Tidak Dibayar Memotong Gaji', checked: p.absence_deduction })}
-        ${toggle({ name: 'premium_void_absent', label: 'Alfa Menggugurkan Premi Kehadiran', checked: p.premium_void_absent })}
-        ${toggle({ name: 'premium_void_late', label: 'Telat Menggugurkan Premi Kehadiran', checked: p.premium_void_late })}
-        <div class="grid" style="margin-top:1.8rem">
-          ${count('daily_divisor', 'Pembagi Upah Sehari', 'hari', 'Potongan alfa sehari = gaji pokok ditambah tunjangan jabatan, dibagi angka ini. Umumnya 21 untuk 5 hari kerja dan 25 untuk 6 hari kerja.')}<div class="c-6"></div>
-          ${select({ name: 'late_deduction', label: 'Potongan Telat', value: p.late_deduction, options: [['none', 'Tidak Ada'], ['per_minute', 'Per Menit'], ['per_event', 'Per Kejadian']], span: 6, change: 'telat' })}
-          <div class="c-6" data-late>${money({ name: 'late_deduction_amount', label: 'Besar Potongan', value: p.late_deduction_amount })}</div></div>`)}
-      </div><div>
-      ${section('BPJS', 'Dihitung dari gaji pokok dan tunjangan jabatan.', html`<div class="grid">
-        ${rate('bpjs_health_rate', 'Kesehatan, Karyawan')}${rate('bpjs_health_company', 'Kesehatan, Perusahaan')}
-        ${money({ name: 'bpjs_health_cap', label: 'Batas Upah BPJS Kesehatan', value: p.bpjs_health_cap, span: 6 })}<div class="c-6"></div>
-        ${rate('bpjs_jht_rate', 'JHT, Karyawan')}${rate('bpjs_jht_company', 'JHT, Perusahaan')}
-        ${rate('bpjs_jp_rate', 'JP, Karyawan')}${rate('bpjs_jp_company', 'JP, Perusahaan')}
-        ${money({ name: 'bpjs_jp_cap', label: 'Batas Upah Jaminan Pensiun', value: p.bpjs_jp_cap, span: 6, help: 'Berubah setiap bulan Maret. Cek pengumuman BPJS Ketenagakerjaan, lalu perbarui angka ini.' })}<div class="c-6"></div>
-        ${rate('bpjs_jkk_company', 'JKK, Perusahaan', 'Mengikuti tingkat risiko perusahaan: 0,24 / 0,54 / 0,89 / 1,27 / 1,74 persen. Samakan dengan yang tertera di tagihan BPJS Ketenagakerjaan perusahaan.')}${rate('bpjs_jkm_company', 'JKM, Perusahaan')}</div>`)}
-      ${section('PPh Pasal 21', '', html`<div class="grid">${select({ name: 'tax_method', label: 'Cara Hitung', value: p.tax_method, options: [['ter', 'Otomatis (TER Dan Tahunan)'], ['manual', 'Diisi Manual']], span: 6, help: 'Otomatis: Januari sampai November memakai tarif efektif rata-rata, Desember atau bulan terakhir bekerja dihitung ulang setahun dengan tarif Pasal 17. Hasilnya tetap bisa diubah di slip.' })}</div>`)}
-      </div></div>
-      <div class="form-foot"><button class="btn">Simpan Perubahan</button></div></form>`;
+  async load(ctx) {
+    const [versions, employees] = await Promise.all([listRules({ fresh: true }), listFullEmployees()]);
+    const current = rulesAt(versions, `${thisMonth()}-01`);
+    const version = versions.find((v) => v.start_month === ctx.state.month) ?? current;
+    // Perubahan yang belum disimpan ditahan saat data dimuat ulang atau bagiannya berganti
+    const draft = ctx.data?.dirty && ctx.data.version.start_month === version.start_month ? ctx.data.draft : structuredClone(version.rules);
+    ctx.changed = () => {
+      ctx.data.dirty = true;
+      const note = $('[data-dirty]', ctx.root);
+      if (note) note.hidden = false;
+    };
+    const keep = ctx.data ? { component: ctx.data.component, example: ctx.data.example, trial: ctx.data.trial, dirty: ctx.data.dirty && draft === ctx.data.draft } : {};
+    return { ...keep, versions, version, current, draft, employees: employees.filter((e) => e.status === 'active' && +e.salary.basic_salary > 0) };
   },
 
-  ready: (root) => adapt(root),
+  view(data, { query }, parts) {
+    const { versions, version, current, draft, dirty } = data;
+    const tab = tabOf(query);
+    const next = versions[versions.indexOf(version) + 1];
+    return html`<form data-do="simpan" novalidate>
+      <div class="section-head"><div><h2>Aturan Penggajian</h2><p>Dipakai untuk gaji ${monthLong(version.start_month)} ${next ? `sampai ${monthLong(addMonths(next.start_month, -1))}` : 'dan seterusnya'}.</p></div>
+        <div class="filters" style="margin:0"><select class="input" aria-label="Berlaku Mulai Gaji" data-change="versi">${optionList([...versions].reverse().map((v) => [v.start_month, `Mulai ${monthLong(v.start_month)}${v === current ? ', Berlaku Sekarang' : ''}`]), version.start_month)}</select>
+          <button type="button" class="btn btn-quiet" data-do="baru">${icon('plus')}Aturan Baru</button>${version !== versions[0] && html`<button type="button" class="icon-btn" data-do="hapus" aria-label="Hapus Aturan ${monthLong(version.start_month)}">${icon('trash')}</button>`}</div></div>
+      <div class="tabs">${Object.entries(TABS).map(([key, [label]]) => html`<button type="button" data-do="bagian" data-value="${key}" aria-pressed="${key === tab}">${label}</button>`)}</div>
+      ${TABS[tab][1](draft, data, parts)}
+      ${tab !== 'coba' && stamps(version, { made: 'Aturan ini dibuat' })}
+      ${!data.component && html`<div class="form-foot"><span class="muted" data-dirty ${!dirty && 'hidden'}>Ada perubahan yang belum disimpan.</span><button class="btn">Simpan Aturan ${monthLong(version.start_month)}</button></div>`}</form>`;
+  },
+
+  parts: { trial: trialResult },
+
+  ready(root) {
+    $('.tabs [aria-pressed="true"]', root)?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  },
 
   actions: {
-    telat: (el, ctx) => adapt(ctx.root),
-    async simpan(form, ctx) {
-      const d = validate(form);
-      if (!d) return;
-      for (const key of NUMBERS) d[key] = Number(d[key]);
-      await savePolicy(d);
-      toast('Aturan penggajian disimpan. Periode yang masih draf perlu dihitung ulang.');
+    ...componentActions,
+    ...taxActions,
+
+    /** Satu isian berubah: namanya adalah letak nilainya di aturan */
+    isi(el, ctx) {
+      const { draft } = ctx.data;
+      const before = valueAt(draft, el.name);
+      const raw = el.type === 'checkbox' ? el.checked : 'money' in el.dataset ? parseMoney(el.value) : el.value;
+      setAt(draft, el.name, typeof before === 'number' ? Number(raw) || 0 : raw);
+      ctx.changed();
+      const path = el.name.replace(/\.\d+\.\d$/, '');
+      $(`[data-law="${path}"]`, ctx.root)?.classList.toggle('is-custom', isCustom(draft, path));
+      if (el.name === 'attendance.late') ctx.draw();
+    },
+    resmi(el, ctx) {
+      setAt(ctx.data.draft, el.dataset.path, structuredClone(valueAt(OFFICIAL, el.dataset.path)));
+      ctx.changed();
       ctx.draw();
+    },
+    tambahJenjang(el, ctx) {
+      const tiers = valueAt(ctx.data.draft, el.dataset.path);
+      tiers.splice(-1, 0, [1, tiers.at(-1)[1]]);
+      ctx.changed();
+      ctx.draw();
+    },
+    buangJenjang(el, ctx) {
+      valueAt(ctx.data.draft, el.dataset.path).splice(+el.dataset.index, 1);
+      ctx.changed();
+      ctx.draw();
+    },
+    coba(el, ctx) {
+      ctx.data.trial = { ...ctx.data.trial, [el.name.slice(5)]: el.value };
+      ctx.part('trial');
+    },
+
+    bagian(el, ctx) {
+      if (!validate($('form', ctx.root), taxChecks)) return null;
+      ctx.data.component = null;
+      return ctx.setQuery({ bagian: el.dataset.value });
+    },
+    async versi(el, ctx) {
+      if (ctx.data.dirty && !await confirmDialog({ title: 'Buang Perubahan?', body: 'Perubahan pada aturan ini belum disimpan.', yes: 'Buang', danger: true })) {
+        el.value = ctx.data.version.start_month;
+        return;
+      }
+      ctx.state.month = el.value;
+      Object.assign(ctx.data, { dirty: false, component: null });
+      await ctx.reload();
+    },
+    async baru(el, ctx) {
+      const { versions, draft } = ctx.data;
+      const result = await formDialog({
+        title: 'Aturan Baru', body: 'Isinya disalin dari aturan yang sedang tampil, lalu Anda ubah seperlunya. Gaji bulan-bulan sebelumnya tetap memakai aturan lama.', yes: 'Buat Aturan',
+        fields: field({ name: 'month', type: 'month', label: 'Mulai Gaji Bulan', value: addMonths(versions.at(-1).start_month > `${thisMonth()}-01` ? versions.at(-1).start_month : thisMonth(), 1), required: true }),
+      });
+      if (!result) return;
+      const { month } = result.data;
+      if (versions.some((v) => v.start_month.startsWith(month))) {
+        toast(`Aturan mulai ${monthLong(month)} sudah ada. Pilih di daftar.`, { error: true });
+        return;
+      }
+      await saveRules(month, draft);
+      ctx.state.month = `${month}-01`;
+      Object.assign(ctx.data, { dirty: false, component: null });
+      toast(`Aturan mulai ${monthLong(month)} dibuat.`);
+      await ctx.reload();
+    },
+    async hapus(el, ctx) {
+      const { version } = ctx.data;
+      if (!await confirmDialog({ title: `Hapus Aturan ${monthLong(version.start_month)}?`, body: 'Gaji mulai bulan itu kembali memakai aturan sebelumnya. Slip yang sudah ditutup tidak berubah.', yes: 'Hapus', danger: true })) return;
+      await deleteRules(version.start_month);
+      ctx.state.month = null;
+      ctx.data.dirty = false;
+      toast('Aturan dihapus.');
+      await ctx.reload();
+    },
+    async simpan(form, ctx) {
+      if (!validate(form, taxChecks)) return;
+      const { version, draft } = ctx.data;
+      if (draft.tax.policy === 'dtp2027' && version.rules.tax.policy !== 'dtp2027'
+        && !await confirmDialog({ title: 'Pakai Kebijakan Yang Belum Terbit?', body: `PPh 21 karyawan dengan bruto sampai Rp${decimal(10)} juta sebulan akan ditulis ditanggung pemerintah. Pastikan peraturan menterinya sudah keluar.`, yes: 'Tetap Pakai' })) return;
+      await saveRules(version.start_month, draft);
+      ctx.data.dirty = false;
+      toast('Aturan disimpan. Periode yang masih draf perlu dihitung ulang.');
+      await ctx.reload();
     },
   },
 });
-
-function adapt(root) {
-  $('[data-late]', root).hidden = $('[name="late_deduction"]', root).value === 'none';
-}

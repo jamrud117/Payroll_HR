@@ -26,7 +26,7 @@ export function balanceView(b, { self = true } = {}) {
     ${max > 0 && html`<p class="figure" style="margin-top:1.2rem">${decimal(b.borrowed)} <small>dari ${max} hari dipinjam</small></p>
       ${gauge([['taken', b.borrowed - b.borrow_joint], ['joint', b.borrow_joint], ['wait', b.borrow_pending]], max, `${decimal(b.borrowed)} dari ${max} hari sudah dipinjam`)}
       ${b.borrowed + b.borrow_pending > 0 && legend([['taken', 'Diajukan Sendiri', b.borrowed - b.borrow_joint], ['joint', 'Cuti Bersama', b.borrow_joint], ['wait', 'Menunggu', b.borrow_pending]])}
-      <p>${self ? html`Sebelum tanggal itu Anda bisa mengajukan <b>Pinjam Cuti</b>. HR yang memutuskan, dan harinya dipotong dari jatah saat hak cuti mulai.` : 'Hari yang dipinjam dipotong dari jatahnya saat hak cuti mulai.'}</p>`}`;
+      <p>${self ? html`Sebelum tanggal itu Anda bisa mengajukan <b>Pinjam Cuti</b>. Harinya dipotong dari jatah saat hak cuti mulai.` : 'Hari yang dipinjam dipotong dari jatahnya saat hak cuti mulai.'}</p>`}`;
 }
 
 export const balanceStat = (b) => (isEntitled(b)

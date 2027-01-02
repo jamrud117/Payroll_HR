@@ -21,13 +21,15 @@ export const REQUEST_STATUS = {
 };
 
 export const ROLE = { admin: 'HR', manager: 'Atasan', employee: 'Karyawan' };
+export const roleOf = ({ role, is_super: isSuper }) => (isSuper ? 'Super Admin' : ROLE[role]);
 
 /** Keterangan di bawah nama: departemen, atau jabatan bila departemennya belum diisi */
 export const unitOf = ({ department, position, role }) => department || position || ROLE[role];
 export const EMPLOYMENT = { tetap: 'Tetap', kontrak: 'Kontrak', magang: 'Magang', harian: 'Harian' };
 export const POST_CATEGORY = { libur: 'Libur', peraturan: 'Peraturan', acara: 'Acara', umum: 'Umum' };
+export const FEEDBACK_CATEGORY = { kritik: 'Kritik', saran: 'Saran' };
 export const POST_STATUS = {
-  pending: { label: 'Menunggu HR', tone: 'tunggu' },
+  pending: { label: 'Menunggu', tone: 'tunggu' },
   published: { label: 'Tampil', tone: 'hadir' },
   rejected: { label: 'Ditolak', tone: 'alfa' },
 };
@@ -38,6 +40,15 @@ export const HOLIDAY_RULE = {
   potong: { label: 'Libur, Potong Cuti', is_off: true, uses_quota: true },
   masuk: { label: 'Tetap Masuk', is_off: false, uses_quota: false },
 };
+/** Hasil pengaturan libur per unit atau perorangan. short = sebutan di kalender dan absensi karyawan. */
+export const DAY_EFFECT = {
+  libur: { label: 'Libur Dibayar', short: 'Libur', tone: 'hadir', note: 'Bukan hari kerja dan gajinya tetap penuh.' },
+  potong_cuti: { label: 'Potong Cuti Masing-Masing', short: 'Libur, Potong Cuti', tone: 'cuti', note: 'Saldo cuti tahunan tiap orang berkurang sesuai jumlah harinya. Yang tetap absen hari itu tidak dipotong.' },
+  tanpa_upah: { label: 'Tidak Dibayar', short: 'Libur Tidak Dibayar', tone: 'alfa', note: 'Gaji dipotong per hari, sama seperti izin tidak dibayar. Pakai bila sudah disepakati dengan karyawannya.' },
+  masuk: { label: 'Tetap Masuk', short: 'Tetap Masuk', tone: 'izin', note: 'Hari libur menjadi hari kerja biasa, misalnya untuk tukar hari.' },
+};
+/** Nasib hari yang memotong cuti bila saldonya tidak cukup */
+export const SHORTFALL = { pinjam: 'Pinjam Dari Jatah Berikutnya', tanpa_upah: 'Hari Kurangnya Tidak Dibayar', libur: 'Hari Kurangnya Tetap Dibayar' };
 export const holidayRule = (h) => (!h.is_off ? 'masuk' : h.uses_quota ? 'potong' : 'libur');
 export const PERIOD_STATUS = {
   draft: { label: 'Draf', tone: 'tunggu' },

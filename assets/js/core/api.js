@@ -9,7 +9,8 @@ const REMEMBER = 'peoplehub-ingat';
 export function setRemember(yes) {
   localStorage.setItem(REMEMBER, yes ? 'ya' : 'tidak');
 }
-const storage = {
+/** Penyimpanan di perangkat ini, hilang bersama browser bila "Ingat saya" tidak dicentang */
+export const storage = {
   getItem: (key) => sessionStorage.getItem(key) ?? localStorage.getItem(key),
   setItem: (key, value) => (localStorage.getItem(REMEMBER) === 'tidak' ? sessionStorage : localStorage).setItem(key, value),
   removeItem: (key) => {
@@ -27,12 +28,22 @@ async function patientFetch(url, options) {
   return busy ? new Response(response.body, { status: 503, headers: response.headers }) : response;
 }
 
+const SESSION = 'peoplehub-sesi';
 export const connect = (url, key) => window.supabase.createClient(url, key, {
-  auth: { storage, storageKey: 'peoplehub-sesi', detectSessionInUrl: false },
+  auth: { storage, storageKey: SESSION, detectSessionInUrl: false },
   global: { fetch: patientFetch },
 });
 
 export const db = isConfigured ? connect(SUPABASE_URL, SUPABASE_KEY) : null;
+
+/** Siapa yang terakhir masuk di perangkat ini, terbaca tanpa menunggu server memperpanjang sesinya */
+export function savedUser() {
+  try {
+    return JSON.parse(storage.getItem(SESSION))?.user.id;
+  } catch {
+    return undefined;
+  }
+}
 
 export class AppError extends Error {
   constructor(message, code) {
@@ -77,14 +88,24 @@ export function readable(error) {
   return message || 'Terjadi kesalahan yang tidak dikenal.';
 }
 
-/** Jalankan kueri Supabase; lempar AppError bila gagal */
-export async function run(query) {
+/** Fungsi database yang hanya membaca. Yang lain dianggap menyimpan sesuatu. */
+const READS = new Set([
+  'app_status', 'attendance_matrix', 'attendance_summary', 'bootstrap', 'check_activation', 'daily_stats', 'feedback_feed', 'hr_names', 'leave_balances', 'missing_attendance',
+  'open_feedback', 'open_post', 'open_request', 'payroll_checks', 'payroll_overtime', 'post_feed', 'preview_flow', 'request_feed', 'special_days',
+]);
+let writes = 0;
+/** Berapa kali data disimpan dari sini. Data yang diambil sebelum angkanya naik sudah basi. */
+export const writeCount = () => writes;
+
+/** Jalankan kueri Supabase; lempar AppError bila gagal. reading: kueri ini tidak mengubah apa pun. */
+export async function run(query, reading = query.method === 'GET' || query.method === 'HEAD') {
   const { data, error } = await query;
   if (error) throw new AppError(readable(error), error.code);
+  if (!reading) writes += 1;
   return data;
 }
 
-export const rpc = (name, args) => run(db.rpc(name, args));
+export const rpc = (name, args) => run(db.rpc(name, args), READS.has(name));
 
 /** Ambil semua baris, melewati batas 1.000 baris per permintaan */
 export async function fetchAll(build, size = 1000) {

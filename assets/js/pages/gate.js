@@ -2,20 +2,19 @@
 
 import { $, html, paint } from '../core/dom.js';
 import { AppError, connect, db, isConfigured, readable, rpc, run, setRemember } from '../core/api.js';
-import { minuteOf, syncClock, today } from '../core/clock.js';
+import { clockOffset, minuteOf, syncClock, today } from '../core/clock.js';
 import { weekday } from '../core/date.js';
 import { parse } from '../core/router.js';
+import { SCHEMA_VERSION } from '../core/store.js';
 import { buildDays, fromMinutes, span } from '../domain/workday.js';
 import { checkbox, field, password, setError, validate } from '../ui/form.js';
+import { brandMark } from '../ui/brand.js';
 import { icon } from '../ui/icon.js';
 import { notice } from '../ui/parts.js';
 import { clockFace, runClock } from '../ui/clock-panel.js';
 import { dayRail } from '../ui/rail.js';
 import { openDialog } from '../ui/dialog.js';
 import { toast, toastError } from '../ui/toast.js';
-
-/** Versi database yang dibutuhkan aplikasi ini. Naikkan bersama app.meta di setup.sql. */
-export const SCHEMA_VERSION = 2;
 
 // Digambar bila database belum bisa dihubungi, jadi jadwal sebenarnya belum diketahui
 const HOURS = { work_start: '08:00', lunch_start: '12:00', lunch_end: '13:00', work_end: '17:00' };
@@ -38,12 +37,13 @@ function frame(host, status, content) {
   const off = status?.holiday ? { name: status.holiday } : weekday(today()) in days ? null : {};
   paint(host, html`<div class="gate">
     <aside class="gate-side" aria-label="Jam Kerja Hari Ini">
-      <div class="gate-brand"><img src="assets/img/logo-light.svg" alt="" width="38" height="38"><span><span class="brand-name">PeopleHub</span><span class="brand-org">${status?.settings.company_name ?? 'Portal Karyawan'}</span></span></div>
+      <div class="brand gate-brand"></div>
       <div class="clock">${clockFace(day, off, schedule)}<div class="clock-rail">${dayRail(day, { minute: minuteOf() })}</div></div>
       ${status && !off && html`<dl class="gate-plan">${agenda(day).map(([label, time]) => html`<div><dt>${label}</dt><dd>${time}</dd></div>`)}</dl>`}
     </aside>
     <main class="gate-main">${content}</main>
   </div>`);
+  brandMark($('.gate-brand', host), status?.settings ?? { company_name: 'Portal Karyawan' }, { dark: true });
   stop = runClock($('.clock', host), day, off);
 }
 
@@ -215,13 +215,14 @@ function diagnose(host, status, done, { url, key }) {
 
 const VIEWS = { masuk: login, aktivasi: activate };
 
-export async function showGate(host, { done, status, problem }) {
+/** Mengembalikan fungsi untuk menutupnya */
+export default function showGate(host, { done, status, problem }) {
   const draw = () => {
     if (problem) return diagnose(host, status, done, problem);
     if (!status.has_admin) return firstAdmin(host, status, done);
     return (VIEWS[parse().path.slice(1)] ?? login)(host, status, done);
   };
-  if (status) syncClock(status.server_time, status.settings.timezone);
+  if (status) syncClock(clockOffset(status.server_time), status.settings.timezone);
   addEventListener('hashchange', draw);
   draw();
   return () => {

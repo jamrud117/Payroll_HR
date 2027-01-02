@@ -1,41 +1,150 @@
-/* Slip gaji: tampilan layar dan cetak A4 */
-.payslip { max-width: 76rem; font-size: 1.35rem; }
-.payslip header { display: flex; justify-content: space-between; align-items: flex-start; gap: 2rem; padding-bottom: 1.4rem; border-bottom: 2px solid var(--ink); }
-.payslip header h2 { font-size: 1.8rem; }
-.payslip header p { color: var(--ink-3); }
-.payslip .ps-title { text-align: right; }
-.payslip .ps-who { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem 3.6rem; padding: 1.4rem 0 1.8rem; }
-.payslip .ps-who div { display: flex; gap: 1rem; }
-.payslip .ps-who dt { width: 11.8rem; flex: none; color: var(--ink-3); }
-.payslip .ps-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 3.6rem; align-items: start; }
-.payslip table { width: 100%; border-collapse: collapse; }
-.payslip th { padding: .7rem 0; text-align: left; font-weight: 640; border-bottom: 1px solid var(--ink); }
-.payslip th:last-child { text-align: right; font-weight: 400; color: var(--ink-3); }
-.payslip td { padding: .5rem 0; border-bottom: 1px solid var(--line); }
-.payslip td:last-child { text-align: right; white-space: nowrap; }
-.payslip .total td { border-bottom: 0; border-top: 1px solid var(--ink); font-weight: 660; padding-top: .7rem; }
-.payslip .ps-net { display: flex; justify-content: space-between; align-items: baseline; margin: 1.8rem 0; padding: 1.2rem 1.4rem; background: var(--steel); border-radius: var(--r-2); }
-.payslip .ps-net b { font-size: 2rem; }
-.payslip .ps-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(11.6rem, 1fr)); gap: .9rem 1.6rem; padding: .4rem 0 1.4rem; }
-.payslip .ps-days dt { font-size: 1.25rem; color: var(--ink-3); }
-.payslip .ps-days dd { font-weight: 600; }
-.payslip footer { color: var(--ink-3); font-size: 1.2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
-.print-area { display: none; }
+/* Slip gaji dan semua cetakan.
+   Ukuran di dalam slip memakai em, jadi slip yang isinya sangat panjang mengecil seluruhnya dan tetap satu halaman. */
 
-@media (max-width: 640px) {
-  .payslip .ps-who, .payslip .ps-cols { grid-template-columns: minmax(0, 1fr); }
-  .payslip .ps-cols > table + table { margin-top: 2rem; }
+/* Kop ------------------------------------------------------------------------------------------- */
+.letterhead { display: flex; align-items: flex-start; gap: 1.3em; padding-bottom: 1.4em; border-bottom: 2px solid var(--ink); }
+.letterhead img { flex: none; width: 4em; height: 4em; object-fit: contain; }
+.letterhead img.is-wide { width: auto; max-width: 15em; }
+.letterhead-org { flex: 1; min-width: 0; align-self: center; }
+.letterhead-org b { display: block; font-size: 1.35em; line-height: 1.25; font-weight: 680; font-stretch: 104%; letter-spacing: -.008em; }
+.letterhead-org p { max-width: 42em; margin-top: .2em; color: var(--ink-3); font-size: .92em; line-height: 1.4; }
+.letterhead-side { flex: none; text-align: right; }
+.letterhead-side h2 { font-size: 2em; line-height: 1.15; font-stretch: 104%; letter-spacing: -.012em; }
+.letterhead-side p { margin-top: .2em; font-size: 1.1em; color: var(--ink-2); }
+
+/* Slip ------------------------------------------------------------------------------------------- */
+.slip-paper { max-width: 90rem; padding: 4.4rem 4.8rem 3.4rem; border: 1px solid var(--line-2); border-radius: var(--r-2); container: slip / inline-size; }
+.slip { display: flex; flex-direction: column; font-size: 1.35rem; line-height: 1.45; }
+
+.slip-who { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr); gap: 1.4em 3em; padding: 1.5em 0 1.8em; }
+.slip-who b { display: block; margin-bottom: .2em; font-size: 1.5em; line-height: 1.25; letter-spacing: -.006em; }
+.slip-who p { color: var(--ink-2); }
+.slip-who dl { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: .8em 1.8em; }
+.slip-who dt { font-size: .88em; color: var(--ink-3); }
+.slip-who dd { font-weight: 560; overflow-wrap: anywhere; }
+
+/* Kalender: kotak penuh = masuk, batang di atasnya = jam lembur */
+.slip-days { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: end; gap: 0 2px; padding-top: 1em; }
+.slip-days li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.slip-days i { position: relative; height: calc(2.8em * var(--h)); background: var(--hadir-t); }
+.slip-days i span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-style: normal; font-size: .84em; line-height: 1.4; }
+.slip-days b { display: grid; place-items: center; height: 1.7em; font-size: .95em; line-height: 1; }
+.slip-days small { display: flex; justify-content: center; font-size: .8em; line-height: 1.4; color: var(--ink-3); }
+.slip-days .hadir { background: var(--hadir-s); }
+.slip-days .is-half { background: linear-gradient(0deg, var(--hadir-s) 50%, var(--hadir-b) 50%); color: transparent; }
+.slip-days .dinas { background: var(--dinas-t); color: #fff; }
+.slip-days .alfa { background: var(--alfa-s); color: #fff; }
+.slip-days .izin { background: var(--izin-b); color: var(--izin-t); } .slip-days .sakit { background: var(--sakit-b); color: var(--sakit-t); } .slip-days .cuti { background: var(--cuti-b); color: var(--cuti-t); }
+.slip-days .is-extra { box-shadow: inset 0 0 0 1.5px var(--hadir-s); }
+.slip-days .is-off { box-shadow: inset 0 -1px var(--line-2); }
+.slip-days .is-blank { border: 1px dashed var(--line-2); }
+.slip-facts { display: flex; flex-wrap: wrap; gap: .1em 1.7em; padding: .8em 0 1.8em; color: var(--ink-2); }
+.slip-facts b { color: var(--ink); }
+
+.slip-lines { width: 100%; margin-bottom: 1.4em; border-collapse: collapse; table-layout: fixed; }
+.slip-lines th { padding: .5em 0; text-align: left; font-weight: 640; border-bottom: 1px solid var(--ink); }
+.slip-lines th:nth-child(2) { width: 37%; font-weight: 440; color: var(--ink-3); }
+.slip-lines th:nth-child(3) { width: 17%; text-align: right; font-weight: 440; color: var(--ink-3); }
+.slip-lines td { padding: .48em 0; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+.slip-lines td:nth-child(2) { color: var(--ink-2); }
+.slip-lines td:nth-child(3), .slip-lines tfoot td:last-child { text-align: right; white-space: nowrap; color: var(--ink); }
+.slip-lines td small { margin-left: .3em; font-size: .92em; color: var(--ink-3); }
+.slip-lines tfoot td { border-bottom: 0; font-weight: 640; }
+
+/* Garis ganda: tanda tutup buku */
+.slip-net { display: flex; align-items: center; justify-content: space-between; gap: 1em 2.4em; padding: 1.1em 0; border-top: 1px solid var(--ink); border-bottom: 4px double var(--ink); }
+.slip-net b { font-size: 1.25em; }
+.slip-net p { max-width: 34em; color: var(--ink-2); text-wrap: balance; }
+.slip-net p::first-letter { text-transform: uppercase; }
+.slip-net strong { font-size: 2.6em; line-height: 1.1; font-weight: 660; font-stretch: 92%; letter-spacing: -.014em; white-space: nowrap; }
+
+.slip-employer { padding-top: 1.7em; }
+.slip-employer p { color: var(--ink-3); }
+.slip-employer dl { display: grid; grid-template-columns: repeat(6, auto); justify-content: space-between; gap: .6em 1.4em; margin-top: .5em; }
+.slip-employer dt { font-size: .88em; color: var(--ink-3); }
+.slip-employer dd { font-weight: 560; }
+.slip footer { display: grid; gap: .3em; margin-top: auto; padding-top: 2em; font-size: .9em; color: var(--ink-3); }
+
+@container slip (max-width: 58rem) {
+  .letterhead { flex-wrap: wrap; }
+  .letterhead-side { flex: 1 0 100%; display: flex; align-items: baseline; justify-content: space-between; text-align: left; }
+  .slip-who { grid-template-columns: minmax(0, 1fr); }
+  .slip-who dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .slip-days { gap: 0 1px; }
+  .slip-days i span, .slip-days li:not(:nth-child(7n + 1)) small { visibility: hidden; }
+  .slip-days b { font-size: .78em; height: 2.2em; }
+  /* Perhitungannya turun ke bawah nama komponen */
+  .slip-lines th:nth-child(2) { display: none; }
+  .slip-lines thead, .slip-lines tbody, .slip-lines tfoot { display: block; }
+  .slip-lines tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 1.4em; border-bottom: 1px solid var(--line); }
+  .slip-lines thead tr { border-bottom-color: var(--ink); }
+  .slip-lines th:nth-child(3) { width: auto; }
+  .slip-lines th, .slip-lines td { border: 0; }
+  .slip-lines td:nth-child(2) { grid-row: 2; grid-column: 1 / -1; margin-top: -.7em; font-size: .94em; color: var(--ink-3); }
+  .slip-lines td:nth-child(2):empty { display: none; }
+  .slip-lines tfoot tr { border-bottom: 0; }
+  .slip-lines tfoot td:last-child { grid-row: auto; grid-column: auto; margin: 0; font-size: 1em; color: var(--ink); }
+  .slip-net { flex-wrap: wrap; }
+  .slip-employer dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media (max-width: 760px) { .slip-paper { padding: 2.2rem 1.8rem 1.8rem; } }
+
+.slip-paper.is-plain { padding: 0; border: 0; }
+.is-plain .slip-lines { margin-bottom: 1.8em; }
+
+/* Dokumen lain: bukti pengajuan, informasi, rekap absensi --------------------------------------------- */
+.doc { font-size: 1.25rem; line-height: 1.5; }
+.doc h1 { margin: 2.2rem 0 .4rem; font-size: 2.4rem; }
+.doc h3 { margin: 2.4rem 0 .5rem; font-size: 1.4rem; }
+.doc .pairs { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.4rem 2.4rem; margin-top: 2rem; }
+.doc .pairs dt { font-size: 1.1rem; }
+.doc-by { color: var(--ink-2); }
+h1 ~ .free-text { margin-top: 1.6rem; font-size: 1.35rem; line-height: 1.6; }
+.doc-foot { margin-top: 2.4rem; font-size: 1.1rem; color: var(--ink-3); }
+.doc figure { margin: 1.8rem 0 0; }
+.doc figure img { max-height: 16cm; border: 1px solid var(--line); }
+.doc-table { width: 100%; border-collapse: collapse; }
+.doc-table th { padding: .6rem 1.2rem .6rem 0; text-align: left; font-weight: 640; border-bottom: 1px solid var(--ink); }
+.doc-table td { padding: .7rem 1.2rem .7rem 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.doc-table small { color: var(--ink-3); }
+.doc .matrix { margin-top: 1.4rem; font-size: 1rem; table-layout: fixed; }
+.doc .matrix th, .doc .matrix td { height: 2.3rem; }
+.doc .matrix thead th { height: 3rem; }
+.doc .matrix .who { position: static; width: 17rem; padding: 0 .6rem 0 0; }
+.doc .matrix :is(th:not(.who), .sum) { min-width: 0; }
+.doc .matrix .mark { width: 1.7rem; height: 1.7rem; font-size: 1rem; }
+.doc .legend { margin-top: 1rem; gap: .4rem 1.4rem; font-size: 1rem; }
+.doc .legend .mark { width: 1.7rem; height: 1.7rem; font-size: 1rem; }
+
+/* Lembar cetak ------------------------------------------------------------------------------------ */
+.print-area { display: none; }
+/* Diukur sebentar di luar layar sebelum dicetak, dengan lebar kertas yang sebenarnya */
+.print-area.is-measured { display: block; position: absolute; top: 0; left: -400rem; width: 79.3rem; visibility: hidden; }
+.sheet.is-page { display: flex; flex-direction: column; padding: 5rem 5.6rem 4.4rem; }
+.sheet .slip { flex: 1; font-size: calc(1.26rem * var(--fit, 1)); }
+.sheet.is-flow { width: 100%; border-collapse: collapse; }
+.sheet.is-flow > * > tr > td { padding: 0 5.4rem; }
+.sheet.is-flow > :is(thead, tfoot) > tr > td { height: 5rem; }
 
 @media print {
-  @page { size: A4; margin: 14mm 15mm; }
-  html { font-size: 62.5%; }
-  body { background: #fff; font-size: 1.15rem; }
-  body > *:not(.print-area) { display: none !important; }
+  /* Tanpa tepi, browser tidak menulis alamat web dan tanggal. Jarak tepinya dibuat oleh lembarnya sendiri. */
+  @page { size: A4; margin: 0; }
+  @page mendatar { size: A4 landscape; margin: 0; }
+  html { font-size: 10px; }
+  body { min-height: 0; background: #fff; font-size: 1.2rem; }
+  *, *::before, *::after { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+
   .print-area { display: block; }
-  .print-area .payslip { max-width: none; font-size: 1.15rem; break-after: page; }
-  .print-area .payslip:last-child { break-after: auto; }
-  .payslip .ps-who, .payslip .ps-cols { grid-template-columns: 1fr 1fr; }
-  .payslip .ps-cols > table + table { margin-top: 0; }
-  .payslip .ps-net { border: 1px solid #16242c; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  body:has(.print-area > *) > :not(.print-area) { display: none !important; }
+  .sheet.is-page { height: 296.6mm; overflow: hidden; break-after: page; }
+  .sheet.is-page:last-child { break-after: auto; }
+  .sheet.is-wide { page: mendatar; }
+  .sheet tr, .sheet figure, .sheet li { break-inside: avoid; }
+
+  /* Ctrl + P di halaman mana pun: hanya isi kertas kerjanya, tanpa menu dan tombol */
+  :is(.nav, .topbar, .tabbar, .toasts, .pop, .board-side, .split-nav, .page-actions, .form-foot, .filters, .tabs, .pager, .crumb, .help, .upload, .reply, .row-buttons, .icon-btn, .btn, .table .actions):not(.sheet *) { display: none !important; }
+  .shell, .outlet, .page, .page:has(> .board), .page:has(> .split), .board, .split, .main { display: block; min-height: 0; padding: 0; border: 0; background: #fff; }
+  .page:not(:has(> .board, > .split)), .board-main, .split-main { padding: 1.4cm; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+  .table-wrap { overflow: visible; background: none; }
+  tr, .row, .panel { break-inside: avoid; }
 }

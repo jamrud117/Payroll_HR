@@ -4,11 +4,12 @@ import { $, html, paint } from '../core/dom.js';
 import { today } from '../core/clock.js';
 import { addDays, diffDays, eachDay } from '../core/date.js';
 import { dateShort, dayMonth, decimal } from '../core/format.js';
-import { app, dayOn, holidayOn, isAdmin, isWorkday, leaveStart } from '../core/store.js';
+import { app, dayOn, holidayOn, isAdmin, isWorkday, leaveStart, loadDays } from '../core/store.js';
 import { fromMinutes, halfDay } from '../domain/workday.js';
 import { leaveBalances, listEmployees } from '../services/employees.js';
 import { ACCEPT, upload } from '../services/files.js';
 import { myRequests, submitLeave } from '../services/requests.js';
+import { showApprovers } from '../ui/approvers.js';
 import { calendar } from '../ui/calendar.js';
 import { checkbox, field, readForm, section, select, setError, textarea, validate } from '../ui/form.js';
 import { icon } from '../ui/icon.js';
@@ -18,7 +19,7 @@ import { setValue } from '../ui/pick.js';
 import { toast, toastError } from '../ui/toast.js';
 
 /** Hari kerja terdekat, supaya form tidak terbuka dengan tanggal libur */
-const nearest = () => eachDay(today(), addDays(today(), 14)).find(isWorkday) ?? today();
+const nearest = () => eachDay(today(), addDays(today(), 14)).find((d) => isWorkday(d)) ?? today();
 
 export default {
   async load({ params, go }) {
@@ -28,7 +29,8 @@ export default {
       return {};
     }
     const year = +today().slice(0, 4);
-    const [employees, balances, mine] = await Promise.all([isAdmin() ? listEmployees() : null, type.uses_quota ? leaveBalances(year) : [], myRequests()]);
+    const [employees, balances, mine] = await Promise.all([isAdmin() ? listEmployees() : null, type.uses_quota ? leaveBalances(year) : [], myRequests(),
+      isAdmin() && loadDays(addDays(today(), -60), addDays(today(), 400))]);
     return { type, employees, balances: { [year]: balances }, mine: mine.filter((r) => r.kind === 'leave') };
   },
 
@@ -58,6 +60,7 @@ export default {
         </div>`)}
         <div class="form-foot"><a class="btn btn-quiet" href="#/pengajuan/baru">Batal</a><button class="btn" data-send>Kirim Pengajuan</button></div>
       </form>`, html`
+      <div data-approvers></div>
       ${type.uses_quota && panel(html`<span data-balance-title>Cuti Tahunan</span>`, html`<div data-balance></div>`)}
       ${panel('Kalender', html`<div data-calendar></div>`)}
       ${rules(type)}
@@ -111,7 +114,7 @@ export default {
         p_approve: data.approve ?? false,
       });
       const name = row.is_advance ? 'Pinjam cuti' : type.name;
-      toast(row.status === 'approved' ? `${name} dicatat dan disetujui.` : `${row.is_advance ? 'Pinjam cuti terkirim ke HR' : 'Pengajuan terkirim'}. Anda akan diberi tahu saat diputuskan.`);
+      toast(row.status === 'approved' ? `${name} dicatat dan disetujui.` : `${row.is_advance ? 'Pinjam cuti terkirim' : 'Pengajuan terkirim'}. Anda akan diberi tahu saat diputuskan.`);
       ctx.go(`/pengajuan/leave/${row.id}`);
     },
   },
@@ -122,7 +125,7 @@ function rules(type) {
     type.count_calendar_days ? 'Dihitung per hari kalender, termasuk akhir pekan dan hari libur.' : 'Akhir pekan dan hari libur di tengahnya tidak dihitung.',
     type.max_days && `Paling lama ${type.max_days} hari sekali pengajuan.`,
     type.uses_quota && 'Memotong saldo cuti tahunan.',
-    type.uses_quota && app.settings.leave_advance_max > 0 && `Yang belum ${app.settings.leave_min_service_months} bulan bekerja bisa meminjam cuti, paling banyak ${app.settings.leave_advance_max} hari, dengan persetujuan HR.`,
+    type.uses_quota && app.settings.leave_advance_max > 0 && `Yang belum ${app.settings.leave_min_service_months} bulan bekerja bisa meminjam cuti, paling banyak ${app.settings.leave_advance_max} hari.`,
     type.deduct_salary && 'Gaji dipotong sesuai jumlah harinya.',
     type.voids_premium && 'Premi kehadiran bulan itu tidak dibayar.',
     type.attachment_required && 'Lampiran wajib diisi.',
@@ -150,6 +153,7 @@ function drawCalendar(root, { shown, mine }) {
   const { start, until, employee } = chosen(root);
   const active = employee === app.me.id ? mine.filter((r) => r.status === 'pending' || r.status === 'approved') : [];
   paint($('[data-calendar]', root), calendar(shown, {
+    employee,
     action: 'tanggal',
     move: 'bulan',
     look: (d) => {
@@ -175,6 +179,7 @@ async function refresh(root, data) {
   $('[data-title]', root).textContent = borrowing ? 'Pinjam Cuti' : type.name;
   $('[data-note]', root).textContent = borrowing ? 'Cuti yang diambil sebelum hak cuti tahunan mulai.' : type.description;
   $('[data-send]', root).textContent = borrowing ? 'Ajukan Pinjam Cuti' : 'Kirim Pengajuan';
+  showApprovers(root, employee, advance ? 'pinjam_cuti' : type.code);
 
   let balance = null;
   if (type.uses_quota) {
@@ -186,7 +191,7 @@ async function refresh(root, data) {
     paint($('[data-balance]', root), balance ? balanceView(balance, { self }) : '');
     $('[data-balance-title]', root).textContent = `Cuti Tahunan${self ? '' : ` ${person.full_name.split(' ')[0]}`} ${year}`;
   }
-  paint($('[data-count]', root), until >= start && diffDays(start, until) <= 200 ? count(type, start, until, balance, self) : '');
+  paint($('[data-count]', root), until >= start && diffDays(start, until) <= 200 ? count(type, start, until, balance, self, employee) : '');
   if (type.attendance_status === 'setengah_hari') {
     const half = halfDay(dayOn(start));
     $('[data-half-in]', root).textContent = fromMinutes(half.resume);
@@ -195,9 +200,9 @@ async function refresh(root, data) {
 }
 
 /** Ringkasan jumlah hari, dan apakah saldo atau batas pinjamnya cukup */
-function count(type, start, until, balance, self) {
+function count(type, start, until, balance, self, employee) {
   const all = eachDay(start, until);
-  const days = all.filter(isWorkday);
+  const days = all.filter((d) => isWorkday(d, employee));
   const total = type.attendance_status === 'setengah_hari' ? (days.length ? 0.5 : 0) : type.count_calendar_days ? all.length : days.length;
   if (!total) return notice('Tanggal yang dipilih bukan hari kerja.', { tone: 'bad', name: 'alert' });
 
@@ -205,8 +210,8 @@ function count(type, start, until, balance, self) {
   let tone = '';
   let name = 'calendar';
   if (total >= 1) lines.push(html`<b>${total} hari ${type.count_calendar_days ? 'kalender' : 'kerja'}</b>${days.length <= 6 && !type.count_calendar_days ? `: ${days.map(dayMonth).join('; ')}` : ''}.`);
-  const skipped = all.filter((d) => holidayOn(d));
-  if (skipped.length && !type.count_calendar_days) lines.push(`Tidak dihitung: ${skipped.map((d) => `${dayMonth(d)} ${holidayOn(d).name}`).join('; ')}.`);
+  const skipped = all.filter((d) => holidayOn(d, employee));
+  if (skipped.length && !type.count_calendar_days) lines.push(`Tidak dihitung: ${skipped.map((d) => `${dayMonth(d)} ${holidayOn(d, employee).name}`).join('; ')}.`);
   if (type.max_days && total > type.max_days) {
     tone = 'bad';
     lines.push(`${type.name} paling lama ${type.max_days} hari.`);
@@ -223,7 +228,7 @@ function count(type, start, until, balance, self) {
     } else {
       if (total > left) tone = 'bad';
       name = 'borrow';
-      lines.push(html`<b>Pinjam Cuti.</b> Hak cuti ${who} mulai ${dateShort(balance.eligible_from)}, jadi pengajuan ini diputuskan HR dan dipotong dari jatah tahun ${balance.eligible_from.slice(0, 4)}.`);
+      lines.push(html`<b>Pinjam Cuti.</b> Hak cuti ${who} mulai ${dateShort(balance.eligible_from)}, jadi harinya dipotong dari jatah tahun ${balance.eligible_from.slice(0, 4)}.`);
       lines.push(`Masih bisa meminjam ${decimal(Math.max(0, left))} dari ${app.settings.leave_advance_max} hari.`);
     }
   }

@@ -33,11 +33,11 @@ export function field({ name, type = 'text', value = '', required, placeholder, 
   });
 }
 
-/** Isian rupiah dengan pemisah ribuan otomatis */
-export function money({ name, value = 0, ...rest }) {
+/** Isian rupiah dengan pemisah ribuan otomatis. suffix menjelaskan satuannya, misalnya 'per hari'. */
+export function money({ name, value = 0, suffix, input, ...rest }) {
   return wrap({
     ...rest,
-    control: (id) => html`<div class="input-suffix"><span>Rp</span><input class="input input-money" id="${id}" name="${name}" inputmode="numeric" data-money value="${number(value)}" aria-describedby="${id}-e"></div>`,
+    control: (id) => html`<div class="input-suffix"><span>Rp</span><input class="input input-money" id="${id}" name="${name}" inputmode="numeric" data-money value="${number(value)}" aria-describedby="${id}-e" ${input && html`data-input="${input}"`}>${suffix && html`<span>${suffix}</span>`}</div>`,
   });
 }
 
@@ -132,6 +132,12 @@ export function validate(form, rules = {}) {
     setError(form, el.name, message);
     if (message && !first) first = el;
   }
+  // Daftar centang yang harus terisi minimal satu. Pesannya tampil tepat di bawah daftarnya.
+  for (const group of $$('[data-required]', form)) {
+    const message = $('input:checked', group) ? '' : group.dataset.required;
+    group.nextElementSibling.textContent = message;
+    if (message) first ??= $('input', group);
+  }
   if (first) {
     first.focus({ preventScroll: true });
     (first.closest('.field') ?? first).scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -157,6 +163,11 @@ document.addEventListener('input', (event) => {
     error.textContent = '';
     el.removeAttribute('aria-invalid');
   }
+});
+
+document.addEventListener('change', (event) => {
+  const group = event.target.closest?.('[data-required]');
+  if (group) group.nextElementSibling.textContent = '';
 });
 
 document.addEventListener('focusin', (event) => {

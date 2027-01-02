@@ -75,6 +75,9 @@ html:has(.gate) { font-size: clamp(62.5%, calc(62.5% + (100vw - 1400px) * .004),
 .gate-plan dd { font-size: 1.8rem; font-weight: 600; font-stretch: 92%; white-space: nowrap; }
 .gate-brand { display: flex; align-items: center; gap: 1.2rem; }
 .gate-brand img { width: 3.8rem; height: 3.8rem; }
+.gate-brand.is-wide img { width: auto; height: 4.4rem; max-width: 26rem; }
+.gate-brand.on-plate img { box-sizing: content-box; padding: .7rem; border-radius: var(--r-2); background: #fff; }
+.gate-brand.is-wide.on-plate img { padding: .9rem 1.2rem; }
 .gate-brand .brand-org { color: #a9b8bf; }
 .gate-main { display: grid; place-items: center; padding: 4rem 2.8rem; }
 .gate-form { width: 100%; max-width: 38rem; display: grid; gap: 1.8rem; }
@@ -174,6 +177,46 @@ html:has(.gate) { font-size: clamp(62.5%, calc(62.5% + (100vw - 1400px) * .004),
 .issues .ok .icon { color: var(--hadir-s); }
 .issues span { flex: 1; }
 
+/* Tahap persetujuan yang bisa disusun ulang */
+.step-list { display: grid; gap: 1.2rem; }
+.step-list li { display: grid; gap: 1.1rem; padding: 1.4rem 1.6rem; border: 1px solid var(--line-2); border-radius: var(--r-3); }
+.step-head { display: flex; align-items: center; gap: .4rem; }
+.step-head i { display: grid; place-items: center; width: 2.6rem; height: 2.6rem; flex: none; margin-right: .6rem; border-radius: 50%; background: var(--ink); color: #fff; font-style: normal; font-size: 1.3rem; font-weight: 660; }
+.step-head .input { flex: 1; min-width: 0; margin-right: .6rem; font-weight: 600; }
+.icon-btn:disabled { opacity: .35; }
+
+/* Kebijakan pajak berdampingan */
+.compare { table-layout: fixed; min-width: 64rem; }
+.compare th:first-child { width: 17rem; color: var(--ink-3); font-weight: 560; white-space: normal; text-align: left; vertical-align: top; }
+.compare thead th { font-size: 1.45rem; color: var(--ink); font-weight: 640; }
+.compare thead .icon { display: inline; vertical-align: -.2rem; color: var(--hadir-s); }
+.compare tbody th { padding: 1.1rem 1.2rem 1.1rem .4rem; border-bottom: 1px solid var(--line); }
+.compare tbody tr:last-child th { border-bottom: 0; }
+.tree li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto repeat(2, 4rem); align-items: center; gap: .4rem .6rem; min-height: 5.2rem; padding: .7rem 0 .7rem calc(var(--depth) * 2.8rem); border-bottom: 1px solid var(--line); }
+.tree .is-top b { font-size: 1.6rem; }
+.tree .icon-btn:last-child { grid-column: 4; }
+.tree li:not(.is-top)::before { content: ""; position: absolute; left: calc(var(--depth) * 2.8rem - 1.8rem); top: 0; bottom: 50%; width: 1rem; border: solid var(--line-2); border-width: 0 0 1px 1px; }
+.list.is-scroll { max-height: 42rem; overflow-y: auto; }
+.options { display: grid; gap: .2rem; }
+.options .check { padding: .9rem 0; border-bottom: 1px solid var(--line); }
+.options .check:last-child { border-bottom: 0; }
+.names { margin-top: -.4rem; }
+.names summary { cursor: pointer; font-weight: 560; color: var(--ink-2); }
+.names dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(26rem, 1fr)); gap: .6rem 2.4rem; margin-top: 1rem; font-size: 1.35rem; }
+.names dd { color: var(--ink-3); }
+
+/* Pratinjau logo di tempat-tempat tampilnya */
+.brand-views { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr)); gap: 2rem; }
+.brand-views figcaption { margin-top: .7rem; font-size: 1.3rem; color: var(--ink-3); }
+.brand-view { display: flex; align-items: center; min-height: 10.4rem; padding: 1.6rem 2rem; border: 1px solid var(--line-2); border-radius: var(--r-2); background: var(--steel); overflow: hidden; }
+.brand-view.is-dark { background: var(--ink); border-color: var(--ink); color: #fff; }
+.brand-view.is-paper { background: var(--paper); align-items: flex-start; font-size: 1.15rem; }
+.brand-view.is-paper .letterhead { flex: 1; }
+.brand-view.is-tab { align-items: flex-end; padding-bottom: 0; background: var(--steel-2); }
+.brand-view.is-tab span { display: flex; align-items: center; gap: .9rem; min-width: 0; padding: 1.1rem 1.8rem 1.1rem 1.4rem; border-radius: 1rem 1rem 0 0; background: var(--paper); font-size: 1.3rem; }
+.brand-view.is-tab img { width: 1.6rem; height: 1.6rem; }
+.brand-view .brand { padding: 0; }
+
 /* Pengaturan dan panduan: daftar bagian di kiri, isinya di kanan ------------------------------------------------------------ */
 .page:has(> .split) { display: flex; padding: 0; }
 .split { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
@@ -184,6 +227,7 @@ html:has(.gate) { font-size: clamp(62.5%, calc(62.5% + (100vw - 1400px) * .004),
 .subnav a { padding: .8rem 1.1rem; border: 1px solid var(--line-2); border-radius: var(--r-2); color: var(--ink-2); text-decoration: none; font-weight: 520; white-space: nowrap; }
 .subnav a:hover { background: var(--steel); }
 .subnav a[aria-current="page"] { background: var(--steel); color: var(--ink); font-weight: 640; }
+.subnav-title { display: none; }
 @container page (min-width: 102rem) {
   .split { grid-template-columns: 25rem minmax(0, 1fr); grid-template-rows: auto; }
   .split-nav { padding-inline: 1.6rem; background: var(--tint); border-right: 1px solid var(--line); }
@@ -191,12 +235,17 @@ html:has(.gate) { font-size: clamp(62.5%, calc(62.5% + (100vw - 1400px) * .004),
   .split-main { padding-top: var(--page-y); }
   .subnav { position: sticky; top: 8.2rem; display: grid; gap: 1px; margin: 0; padding: 0; max-height: calc(100dvh - 9.6rem); overflow-y: auto; }
   .subnav a { border: 0; white-space: normal; }
+  .subnav-title { display: block; padding: 1.8rem 1.1rem .6rem; font-size: 1.35rem; }
+  .subnav-title:first-child { padding-top: .2rem; }
   .subnav a:hover, .subnav a[aria-current="page"] { background: var(--steel-2); }
 }
 .manual { max-width: 74rem; }
 .manual section { padding: 2.6rem 0; border-top: 1px solid var(--line); scroll-margin-top: 7rem; break-inside: avoid; }
 .manual section:first-child { border-top: 0; padding-top: 0; }
 @container (min-width: 78rem) { .manual { max-width: none; columns: 2; column-gap: clamp(4.4rem, 6cqi, 7rem); } }
+.manual .week .row { flex-wrap: wrap; }
+.manual .week .row-main { flex-basis: 100%; order: 3; }
+.manual .week-hours { width: auto; margin-left: auto; text-align: right; }
 .manual h2 { font-size: 1.9rem; margin-bottom: .9rem; }
 .manual h3 { margin: 1.8rem 0 .5rem; }
 .manual p + p { margin-top: .9rem; }
@@ -254,6 +303,8 @@ a.post:hover { background: rgb(238 241 242 / .6); }
 .post-text { margin-top: .7rem; color: var(--ink-2); }
 .article .person { margin-bottom: 2.2rem; }
 .prose { max-width: 82rem; font-size: 1.55rem; line-height: 1.65; white-space: pre-line; overflow-wrap: anywhere; }
+.pinned { display: inline-flex; color: var(--ink-3); }
+.avatar.is-secret { background: var(--ink); color: #fff; }
 .thread li { display: grid; grid-template-columns: 3.2rem minmax(0, 1fr) auto; gap: 0 1.2rem; padding: 1.5rem 0; border-bottom: 1px solid var(--line); }
 .thread p { max-width: 82rem; white-space: pre-line; overflow-wrap: anywhere; }
 .thread small { color: var(--ink-3); }

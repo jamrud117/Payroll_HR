@@ -16,6 +16,12 @@
 .brand img { width: 3.2rem; height: 3.2rem; }
 .brand-name { display: block; font-size: 1.7rem; font-weight: 680; font-stretch: 106%; letter-spacing: -.01em; line-height: 1.15; }
 .brand-org { display: block; margin-top: 2px; font-size: 1.25rem; font-stretch: 86%; color: var(--ink-3); line-height: 1.3; }
+.brand img, .gate-brand img { flex: none; object-fit: contain; }
+/* Logo memanjang sudah memuat nama, jadi hanya nama perusahaan yang ditulis, di bawahnya */
+.brand.is-wide, .gate-brand.is-wide { flex-wrap: wrap; gap: .8rem 1.1rem; }
+.brand.is-wide img { width: auto; height: 3.2rem; max-width: 17rem; object-position: left; }
+.brand.is-wide > span, .gate-brand.is-wide > span { flex: 1 0 100%; }
+.brand.is-wide .brand-org { margin-top: 0; }
 
 .nav-group + .nav-group { margin-top: 1.6rem; padding-top: 1.4rem; border-top: 1px solid var(--line-2); margin-right: 1.4rem; }
 .nav-group + .nav-group .nav-link { margin-right: calc(-1.4rem - 1px); }
@@ -92,7 +98,6 @@
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1.6rem 2.4rem; flex-wrap: wrap; margin-bottom: 2.2rem; }
 /* Judul panjang turun baris di tempatnya, tombolnya tetap di kanan */
 .page-head > :first-child { flex: 1 1 22rem; min-width: 0; }
-.page-head h1 { overflow-wrap: anywhere; }
 .page-head p { margin-top: .5rem; color: var(--ink-3); max-width: 72ch; }
 .page-actions { display: flex; align-items: center; gap: .9rem; flex-wrap: wrap; }
 .crumb { display: inline-flex; align-items: center; gap: .6rem; margin-bottom: 1rem; color: var(--ink-3); text-decoration: none; font-size: 1.35rem; font-weight: 540; }
@@ -123,6 +128,8 @@
   .topbar { padding: 0 var(--page-x); height: 5.6rem; background: var(--steel); }
   .topbar .brand { display: flex; flex: 1; min-width: 0; }
   .topbar .brand img { width: 2.8rem; height: 2.8rem; }
+  .topbar .brand.is-wide { flex-wrap: nowrap; }
+  .topbar .brand.is-wide img { width: auto; max-width: 14rem; }
   .topbar .brand-org { display: none; }
   .topbar-day { display: none; }
   .me-text { display: none; }

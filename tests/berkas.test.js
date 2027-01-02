@@ -34,6 +34,14 @@ test('semua impor menunjuk ke berkas dan nama yang ada', () => {
   }
 });
 
+// Elemen halaman dengan id="app" juga bisa dipanggil sebagai app, jadi impor yang lupa tidak langsung terasa
+test('berkas yang memakai app mengimpornya dari store.js', () => {
+  for (const file of files.filter((f) => !f.endsWith('store.js'))) {
+    const text = read(file).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
+    if (/(?<![\w$.'"`/-])app\./.test(text)) assert.match(text, /import \{[^}]*\bapp\b[^}]*\} from '[^']*store\.js'/, `${name(file)} memakai app tanpa impor`);
+  }
+});
+
 test('tidak ada fungsi atau impor yang menganggur', () => {
   const used = new Set();
   const idle = [];
@@ -61,11 +69,13 @@ test('ikon yang dipakai ada di sprite, dan tidak ada ikon sisa', () => {
 
 test('daftar muat awal di index.html sama dengan modul yang dibutuhkan', () => {
   const eager = new Set();
-  (function walk(file) {
+  const walk = (file) => {
     if (eager.has(file)) return;
     eager.add(file);
     importsOf(file).forEach(({ target }) => walk(target));
-  }(join(ROOT, 'assets/js/main.js')));
+  };
+  walk(join(ROOT, 'assets/js/main.js'));
+  walk(join(ROOT, 'assets/js/pages/home.js')); // hampir semua orang mulai dari Beranda
   const listed = [...read(join(ROOT, 'index.html')).matchAll(/rel="modulepreload" href="([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual([...listed].sort(), [...eager].map(name).filter((f) => f !== 'assets/js/main.js').sort());
 });

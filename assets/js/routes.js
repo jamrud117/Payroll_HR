@@ -1,7 +1,8 @@
 // Daftar halaman. File halaman baru diunduh saat dibuka, supaya aplikasi cepat dibuka di HP.
 
 const HR = ['admin'];
-const APPROVER = ['admin', 'manager'];
+const LEAD = ['admin', 'manager'];
+const APPROVER = ['admin', 'manager', 'penyetuju'];
 
 export const ROUTES = [
   { path: '/beranda', title: 'Beranda', nav: 'beranda', page: () => import('./pages/home.js') },
@@ -18,16 +19,19 @@ export const ROUTES = [
   { path: '/pengajuan/:kind/:id', title: 'Detail Pengajuan', nav: 'pengajuan', page: () => import('./pages/request-detail.js') },
   { path: '/slip', title: 'Slip Gaji', nav: 'slip', page: () => import('./pages/my-payslips.js') },
   { path: '/slip/:id', title: 'Slip Gaji', nav: 'slip', page: () => import('./pages/my-payslip.js') },
+  { path: '/saran', title: 'Kritik Dan Saran', nav: 'saran', page: () => import('./pages/feedback.js') },
+  { path: '/saran/baru', title: 'Tulis Kritik Atau Saran', nav: 'saran', page: () => import('./pages/feedback-form.js') },
+  { path: '/saran/:id', title: 'Kritik Dan Saran', nav: 'saran', page: () => import('./pages/feedback-thread.js') },
   { path: '/profil', title: 'Profil Saya', nav: 'profil', page: () => import('./pages/profile.js') },
   { path: '/menu', title: 'Menu', nav: 'menu', page: () => import('./pages/menu.js') },
-  { path: '/panduan', title: 'Panduan', nav: 'panduan', page: () => import('./pages/manual.js') },
+  { path: '/panduan', title: 'Panduan', nav: 'panduan', page: () => import('./pages/manual/index.js') },
 
   { path: '/persetujuan', title: 'Persetujuan', nav: 'persetujuan', roles: APPROVER, page: () => import('./pages/approvals.js') },
-  { path: '/kehadiran', title: 'Kehadiran', nav: 'kehadiran', roles: APPROVER, page: () => import('./pages/attendance-daily.js') },
-  { path: '/kehadiran/rekap', title: 'Rekap Bulanan', nav: 'kehadiran', roles: APPROVER, page: () => import('./pages/attendance-monthly.js') },
+  { path: '/kehadiran', title: 'Kehadiran', nav: 'kehadiran', roles: LEAD, page: () => import('./pages/attendance-daily.js') },
+  { path: '/kehadiran/rekap', title: 'Rekap Bulanan', nav: 'kehadiran', roles: LEAD, page: () => import('./pages/attendance-monthly.js') },
   { path: '/kehadiran/catat', title: 'Catat Kehadiran', nav: 'kehadiran', roles: HR, page: () => import('./pages/attendance-form.js') },
   { path: '/kehadiran/alfa', title: 'Tandai Alfa', nav: 'kehadiran', roles: HR, page: () => import('./pages/absences.js') },
-  { path: '/lembur', title: 'Lembur', nav: 'lembur', roles: APPROVER, page: () => import('./pages/overtime.js') },
+  { path: '/lembur', title: 'Lembur', nav: 'lembur', roles: LEAD, page: () => import('./pages/overtime.js') },
 
   { path: '/karyawan', title: 'Karyawan', nav: 'karyawan', roles: HR, page: () => import('./pages/employees.js') },
   { path: '/karyawan/baru', title: 'Tambah Karyawan', nav: 'karyawan', roles: HR, page: () => import('./pages/employee-form.js') },
@@ -40,11 +44,15 @@ export const ROUTES = [
   { path: '/laporan', title: 'Laporan', nav: 'laporan', roles: HR, page: () => import('./pages/reports.js') },
   { path: '/pengaturan', title: 'Pengaturan', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/company.js') },
   { path: '/pengaturan/perusahaan', title: 'Perusahaan Dan Lokasi', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/company.js') },
+  { path: '/pengaturan/logo', title: 'Logo Dan Nama Aplikasi', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/brand.js') },
+  { path: '/pengaturan/persetujuan', title: 'Template Persetujuan', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/flows.js') },
+  { path: '/pengaturan/persetujuan/:id', title: 'Template Persetujuan', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/flow-form.js') },
   { path: '/pengaturan/jam-kerja', title: 'Jam Kerja', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/workday.js') },
   { path: '/pengaturan/cuti', title: 'Cuti Dan Izin', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/leave.js') },
   { path: '/pengaturan/libur', title: 'Hari Libur', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/holidays.js') },
+  { path: '/pengaturan/libur/:id', title: 'Atur Libur', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/day-plan.js') },
   { path: '/pengaturan/penggajian', title: 'Aturan Penggajian', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/payroll.js') },
-  { path: '/pengaturan/departemen', title: 'Departemen', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/departments.js') },
+  { path: '/pengaturan/struktur', title: 'Struktur Organisasi', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/structure.js') },
   { path: '/pengaturan/riwayat', title: 'Riwayat Perubahan', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/history.js') },
   { path: '/pengaturan/cadangan', title: 'Cadangan Data', nav: 'pengaturan', roles: HR, page: () => import('./pages/settings/backup.js') },
 ];
@@ -56,9 +64,10 @@ export const NAV = [
   { key: 'absensi', label: 'Absensi Saya', icon: 'attendance' },
   { key: 'pengajuan', label: 'Pengajuan', icon: 'request' },
   { key: 'slip', label: 'Slip Gaji', icon: 'slip' },
+  { key: 'saran', label: 'Kritik Dan Saran', icon: 'feedback' },
   { key: 'persetujuan', label: 'Persetujuan', icon: 'approve', roles: APPROVER, group: 'kelola' },
-  { key: 'kehadiran', label: 'Kehadiran', icon: 'presence', roles: APPROVER, group: 'kelola' },
-  { key: 'lembur', label: 'Lembur', icon: 'overtime', roles: APPROVER, group: 'kelola' },
+  { key: 'kehadiran', label: 'Kehadiran', icon: 'presence', roles: LEAD, group: 'kelola' },
+  { key: 'lembur', label: 'Lembur', icon: 'overtime', roles: LEAD, group: 'kelola' },
   { key: 'karyawan', label: 'Karyawan', icon: 'people', roles: HR, group: 'kelola' },
   { key: 'penggajian', label: 'Penggajian', icon: 'payroll', roles: HR, group: 'kelola' },
   { key: 'laporan', label: 'Laporan', icon: 'report', roles: HR, group: 'kelola' },

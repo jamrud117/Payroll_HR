@@ -2,12 +2,12 @@ import { html } from '../core/dom.js';
 import { today } from '../core/clock.js';
 import { dateShort } from '../core/format.js';
 import { app, isAdmin, leaveStart } from '../core/store.js';
+import { LEAVE_ICONS } from '../services/requests.js';
 import { icon } from '../ui/icon.js';
 import { pageHead } from '../ui/parts.js';
 
 const COMMON = ['cuti_tahunan', 'izin', 'sakit', 'setengah_hari', 'izin_tanpa_upah'];
 const WORK = ['dinas', 'training', 'cuti_pengganti'];
-const ICONS = { cuti: 'palm', sakit: 'heart', izin: 'request', setengah_hari: 'half', dinas: 'briefcase', training: 'school', cuti_pengganti: 'swap', cuti_khusus: 'star' };
 
 const row = (href, name, title, note) => html`<a class="row" href="${href}"><span class="row-icon">${icon(name)}</span><span class="row-main"><b>${title}</b><small>${note}</small></span>${icon('right')}</a>`;
 const overtimeRow = () => row('#/pengajuan/baru/lembur', 'overtime', 'Lembur', 'Bekerja di luar jam kerja atau di hari libur.');
@@ -20,9 +20,9 @@ function typeRow(t) {
   if (t.uses_quota && start > today()) {
     return app.settings.leave_advance_max > 0
       ? row(href, 'borrow', 'Pinjam Cuti', `Hak cuti Anda mulai ${dateShort(start)}. Sebelum itu perlu persetujuan HR.`)
-      : row(href, ICONS[t.attendance_status], t.name, `Bisa diambil mulai ${dateShort(start)}.`);
+      : row(href, LEAVE_ICONS[t.attendance_status], t.name, `Bisa diambil mulai ${dateShort(start)}.`);
   }
-  return row(href, ICONS[t.attendance_status], t.name, `${t.description}${t.max_days && t.attendance_status === 'cuti_khusus' && !/hari|bulan/.test(t.description) ? ` Paling lama ${t.max_days} hari.` : ''}`);
+  return row(href, LEAVE_ICONS[t.attendance_status], t.name, `${t.description}${t.max_days && t.attendance_status === 'cuti_khusus' && !/hari|bulan/.test(t.description) ? ` Paling lama ${t.max_days} hari.` : ''}`);
 }
 
 const available = () => [...app.leaveTypes.values()].filter((t) => t.is_active && (t.employee_can_request || isAdmin()));
@@ -36,7 +36,7 @@ export default {
     const rest = types.filter((t) => !COMMON.includes(t.code) && !WORK.includes(t.code));
     const take = (codes) => types.filter((t) => codes.includes(t.code)).map(typeRow);
     return html`
-      ${pageHead('Buat Pengajuan', { back: ['#/pengajuan', 'Pengajuan'], note: 'Pilih jenisnya. Pengajuan langsung terkirim ke atasan dan HR.' })}
+      ${pageHead('Buat Pengajuan', { back: ['#/pengajuan', 'Pengajuan'], note: 'Pilih jenisnya. Siapa saja yang menyetujui terlihat begitu pengajuan terkirim.' })}
       ${block('Tidak Masuk Kerja', take(COMMON))}
       ${block('Jam Kerja', html`
         ${overtimeRow()}

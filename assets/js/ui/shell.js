@@ -4,25 +4,25 @@ import { $, html, paint } from '../core/dom.js';
 import { db, run } from '../core/api.js';
 import { clockParts, everySecond, minuteOf, today } from '../core/clock.js';
 import { dateTime } from '../core/format.js';
-import { app, dayOn, holidayOn, isApprover, isWorkday, onAppChange } from '../core/store.js';
+import { allowed, app, dayOn, holidayOn, isLead, isWorkday, onAppChange } from '../core/store.js';
 import { describeDay } from '../domain/workday.js';
-import { ROLE, unitOf } from '../domain/status.js';
+import { roleOf, unitOf } from '../domain/status.js';
 import { NAV } from '../routes.js';
+import { brandMark } from './brand.js';
 import { avatar } from './parts.js';
 import { icon } from './icon.js';
 import { openPop } from './popover.js';
 import { miniRail, moveNeedle } from './rail.js';
 
-const allowed = (item) => !item.roles || item.roles.includes(app.me.role);
-/** Jumlah yang perlu dilihat: pengajuan dan tulisan yang menunggu keputusan, serta informasi yang belum dibaca */
-export const badge = (key) => ({ persetujuan: app.pending, informasi: app.pendingPosts + app.unreadPosts }[key] ?? 0);
+/** Jumlah yang perlu dilihat: yang menunggu keputusan, serta informasi dan balasan yang belum dibaca */
+export const badge = (key) => ({ persetujuan: app.pending, informasi: app.pendingPosts + app.unreadPosts, saran: app.unreadFeedback }[key] ?? 0);
 
 function navLink(item) {
   return html`<a class="nav-link" href="#/${item.key}" data-nav="${item.key}">${icon(item.icon)}<span>${item.label}</span><span class="count" data-badge="${item.key}" hidden></span></a>`;
 }
 
 function tabItems() {
-  const keys = isApprover() ? ['beranda', 'persetujuan', 'kehadiran', 'informasi'] : ['beranda', 'absensi', 'pengajuan', 'informasi'];
+  const keys = isLead() ? ['beranda', 'persetujuan', 'kehadiran', 'informasi'] : ['beranda', 'absensi', 'pengajuan', 'informasi'];
   return [...keys.map((key) => NAV.find((n) => n.key === key)), { key: 'menu', label: 'Menu', icon: 'menu' }];
 }
 const SHORT = { absensi: 'Absensi', persetujuan: 'Setujui' };
@@ -33,12 +33,12 @@ export function renderShell(host, { onSignOut }) {
     <a class="sr-only" href="#isi">Lewati Ke Isi</a>
     <div class="shell">
       <aside class="nav">
-        <a class="brand" href="#/beranda"><img src="assets/img/logo.svg" alt="" width="32" height="32"><span><span class="brand-name">PeopleHub</span><span class="brand-org" data-company></span></span></a>
+        <a class="brand" href="#/beranda" data-brand></a>
         <nav aria-label="Menu Utama">${groups.map((items) => html`<div class="nav-group">${items.map(navLink)}</div>`)}</nav>
       </aside>
       <div class="main">
         <header class="topbar">
-          <a class="brand" href="#/beranda"><img src="assets/img/logo.svg" alt="" width="28" height="28"><span class="brand-name">PeopleHub</span></a>
+          <a class="brand" href="#/beranda" data-brand></a>
           <div class="topbar-day"><span class="topbar-time" data-top-time></span><span data-top-rail></span><span class="topbar-state" data-top-state></span></div>
           <button class="icon-btn" data-bell aria-expanded="false">${icon('bell')}<span class="sr-only">Notifikasi</span><span class="count" data-unread hidden></span></button>
           <button class="me-btn" data-me aria-expanded="false">${avatar(app.me.full_name)}<span class="sr-only">Menu Akun</span><span class="me-text" data-me-text></span></button>
@@ -54,7 +54,7 @@ export function renderShell(host, { onSignOut }) {
   let lastMinute = null;
 
   function refresh() {
-    $('[data-company]', host).textContent = app.settings.company_name;
+    host.querySelectorAll('[data-brand]').forEach((el) => brandMark(el, app.settings));
     paint($('[data-me-text]', host), html`<b>${app.me.full_name}</b><small>${unitOf(app.me)}</small>`);
     const unread = $('[data-unread]', host);
     unread.hidden = !app.unread;
@@ -117,7 +117,7 @@ async function showNotifications(anchor) {
 
 function showAccount(anchor, onSignOut) {
   const box = openPop(anchor, html`
-    <div class="pop-head"><b>${app.me.full_name}</b><br><small class="muted">${app.me.email}<br>${ROLE[app.me.role]}${app.me.department && `, ${app.me.department}`}</small></div><hr>
+    <div class="pop-head"><b>${app.me.full_name}</b><br><small class="muted">${app.me.email}<br>${roleOf(app.me)}${app.me.department && `, ${app.me.department}`}</small></div><hr>
     <a href="#/profil">${icon('user')}Profil Saya</a>
     <a href="#/panduan">${icon('manual')}Panduan</a><hr>
     <button type="button" data-out>${icon('logout')}Keluar</button>`);

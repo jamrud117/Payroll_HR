@@ -55,7 +55,7 @@ async function zip(files) {
   return new Blob([...chunks, ...central, new Uint8Array(end.buffer)], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
 
-async function unzip(buffer) {
+function unzip(buffer) {
   const view = new DataView(buffer);
   let end = buffer.byteLength - 22;
   while (end >= 0 && view.getUint32(end, true) !== 0x06054b50) end--;
@@ -155,7 +155,7 @@ function sheetXml({ title, note, columns, rows, totals, freeze = 1 }) {
 const sheetName = (name) => xml(name.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31));
 
 /** sheets: [{ name, title, note, columns: [{ header, width, type }], rows, totals }] */
-async function buildXlsx(sheets) {
+function buildXlsx(sheets) {
   const files = {
     '[Content_Types].xml': `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`,
     '_rels/.rels': '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>',
@@ -180,7 +180,7 @@ export async function downloadXlsx(filename, sheets) {
 
 /** Baca lembar pertama menjadi larik baris. Angka tetap angka, teks tetap teks. */
 export async function readXlsx(file) {
-  const files = await unzip(await file.arrayBuffer());
+  const files = unzip(await file.arrayBuffer());
   const parse = async (name) => files[name] && new DOMParser().parseFromString(await files[name](), 'application/xml');
   const all = (node, tag) => [...node.getElementsByTagNameNS('*', tag)];
   const shared = await parse('xl/sharedStrings.xml');

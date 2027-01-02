@@ -2,12 +2,12 @@ import { html } from '../core/dom.js';
 import { minuteOf, today } from '../core/clock.js';
 import { addDays, diffDays, eachDay, monthEnd, monthStart } from '../core/date.js';
 import { dateShort, dayMonth, duration, monthLong, number, timeOf } from '../core/format.js';
-import { app, dayOn, isAdmin, isApprover, isWorkday, leaveStart } from '../core/store.js';
+import { app, dayOn, isAdmin, isLead, isWorkday, leaveStart, loadDays } from '../core/store.js';
 import { HAS_CLOCK, unitOf } from '../domain/status.js';
-import { attendanceOf, attendanceOn, dailyStats, summaryOfMe } from '../services/attendance.js';
+import { attendanceOf, attendanceOn, dailyStats, summaryOf } from '../services/attendance.js';
 import { leaveBalances, listEmployees } from '../services/employees.js';
 import { listPosts } from '../services/posts.js';
-import { decide, pendingForMe } from '../services/requests.js';
+import { decide, requestsForMe } from '../services/requests.js';
 import { agendaPanel } from '../ui/agenda.js';
 import { stackedBars } from '../ui/chart.js';
 import { clockActions, clockPanel, clockReady } from '../ui/clock-panel.js';
@@ -26,9 +26,10 @@ const greeting = () => {
 
 async function loadTeam() {
   const date = today();
-  const [employees, records, pending, daily] = await Promise.all([listEmployees(), attendanceOn(date), pendingForMe(), dailyStats(addDays(date, -28), date)]);
+  const [employees, records, pending, daily] = await Promise.all([listEmployees(), attendanceOn(date), requestsForMe(), dailyStats(addDays(date, -28), date), loadDays(date, date)]);
   const byId = new Map(records.map((r) => [r.employee_id, r]));
-  const people = employees.filter((e) => e.join_date <= date).map((e) => ({ ...e, record: byId.get(e.id) }));
+  // Yang sedang diliburkan HR tidak ikut dihitung, kecuali ia tetap datang
+  const people = employees.filter((e) => e.join_date <= date && (byId.has(e.id) || isWorkday(date, e.id) || !isWorkday(date, null))).map((e) => ({ ...e, record: byId.get(e.id), works: isWorkday(date, e.id) }));
   return { people, pending, daily };
 }
 
@@ -37,14 +38,16 @@ export default {
 
   async load() {
     const date = today();
-    const [week, summary, [balance], posts, team] = await Promise.all([
+    const [week, summary, [balance], posts, team, turn] = await Promise.all([
       attendanceOf(app.me.id, addDays(date, -14), date),
-      summaryOfMe(monthStart(date), monthEnd(date)),
+      summaryOf(app.me.id, monthStart(date), monthEnd(date)),
       leaveBalances(+date.slice(0, 4), app.me.id),
       listPosts({ limit: 4 }),
-      isApprover() ? loadTeam() : null,
+      isLead() ? loadTeam() : null,
+      // Karyawan yang ditunjuk di template persetujuan
+      !isLead() && app.approver ? requestsForMe() : [],
     ]);
-    return { week, summary, balance, posts: posts.rows, team, record: week.find((r) => r.work_date === date) };
+    return { week, summary, balance, posts: posts.rows, team, turn, record: week.find((r) => r.work_date === date) };
   },
 
   view(data) {
@@ -110,11 +113,12 @@ function recentDays(week, title = 'Hari Terakhir') {
   </section>`;
 }
 
-function employeeView({ week, summary: s, balance, posts }) {
+function employeeView({ week, summary: s, balance, posts, turn }) {
   const quick = shortcuts();
   return {
     main: html`
       <nav class="quick when-stacked" aria-label="Ajukan">${quick.map(([code, label, name]) => html`<a href="#/pengajuan/baru/${code}">${icon(name)}${label}</a>`)}<a href="#/pengajuan/baru">${icon('more')}Jenis Lain</a></nav>
+      ${turn.length > 0 && html`<section class="section"><div class="section-head"><h2>Menunggu Persetujuan Anda</h2><a class="link" href="#/persetujuan">Lihat Semua (${turn.length})</a></div><div class="list">${turn.slice(0, 3).map(pendingRow)}</div></section>`}
       <section class="section"><div class="section-head"><h2>${monthLong(today())}</h2></div><dl class="stats">
         ${stat('Hadir', s.hadir + s.setengah_hari, { unit: 'hari', dot: 'hadir' })}
         ${stat('Telat', s.late_count, { unit: s.late_minutes ? `kali, ${number(s.late_minutes)} mnt` : 'kali', dot: 'telat' })}
@@ -138,12 +142,12 @@ function employeeView({ week, summary: s, balance, posts }) {
 function teamView({ team, week, summary, balance, posts }) {
   const { people, pending, daily } = team;
   const date = today();
-  const working = isWorkday(date);
+  const working = people.some((p) => p.works);
   const started = minuteOf() >= dayOn(date).start;
   const present = people.filter((p) => p.record && HAS_CLOCK.has(p.record.status) && (p.record.clock_in || p.record.status !== 'hadir'));
   const late = people.filter((p) => p.record?.late_minutes > 0);
   const away = people.filter((p) => p.record && !HAS_CLOCK.has(p.record.status));
-  const missing = working ? people.filter((p) => !p.record) : [];
+  const missing = people.filter((p) => !p.record && p.works);
   const history = daily.filter((d) => d.present + d.away + d.absent > 0);
 
   const chart = history.length > 1 && html`<section class="section">
@@ -196,8 +200,9 @@ function teamView({ team, week, summary, balance, posts }) {
 /** Langkah pertama untuk HR yang baru memasang aplikasi */
 const starter = () => html`<section class="section" style="margin-bottom:3.6rem"><div class="section-head"><h2>Mulai Dari Sini</h2></div><div class="list">${[
   ['#/pengaturan/jam-kerja', 'settings', 'Periksa Pengaturan', 'Jam kerja, lokasi absen, hari libur, dan aturan penggajian'],
+  ['#/pengaturan/struktur', 'building', 'Susun Struktur Organisasi', 'Divisi, departemen, dan seksi tempat karyawan bekerja'],
   ['#/karyawan/impor', 'upload', 'Masukkan Karyawan', 'Impor dari Excel, atau tambahkan satu per satu di menu Karyawan'],
-  [`#/karyawan/${app.me.id}/ubah`, 'user', 'Lengkapi Data Anda', 'Tanggal masuk, departemen, dan gaji Anda sendiri'],
+  [`#/karyawan/${app.me.id}/ubah`, 'user', 'Lengkapi Data Anda', 'Tanggal masuk, unit, dan gaji Anda sendiri'],
   ['#/panduan', 'manual', 'Baca Panduan', 'Cara membagikan kode aktivasi sampai menutup gaji'],
 ].map(([href, name, title, note]) => html`<a class="row" href="${href}"><span class="row-icon">${icon(name)}</span><span class="row-main"><b>${title}</b><small>${note}</small></span>${icon('right')}</a>`)}</div></section>`;
 

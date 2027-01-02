@@ -25,7 +25,7 @@ const STARTER = {
 const scopeOf = ({ tab }) => ({ antrean: 'pending', saya: 'mine' }[tab] ?? 'published');
 
 export default {
-  tables: ['posts', 'post_comments'],
+  tables: ['posts', 'post_comments', 'notifications'],
 
   async load({ query, state }) {
     const scope = scopeOf(query);
@@ -37,7 +37,7 @@ export default {
   },
 
   view({ scope, mine }, { query, state }, parts) {
-    const tabs = [['', 'Semua', 0], isAdmin() && ['antrean', 'Menunggu Persetujuan', app.pendingPosts], ['saya', 'Tulisan Saya', 0]].filter(Boolean);
+    const tabs = [['', 'Semua', 0], (isAdmin() || app.pendingPosts > 0) && ['antrean', 'Menunggu Persetujuan', app.pendingPosts], ['saya', 'Tulisan Saya', 0]].filter(Boolean);
     const waiting = mine?.rows.filter((p) => p.status !== 'published') ?? [];
     return board(html`
       ${pageHead('Informasi', { note: 'Kabar libur, peraturan, dan acara dari seluruh karyawan.', actions: html`<a class="btn" href="#/informasi/baru">${icon('plus')}Tulis Informasi</a>` })}

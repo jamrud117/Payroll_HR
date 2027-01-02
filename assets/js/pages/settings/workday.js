@@ -3,7 +3,7 @@
 import { $, $$, html, paint } from '../../core/dom.js';
 import { today } from '../../core/clock.js';
 import { addDays } from '../../core/date.js';
-import { dateRange, dateShort, duration } from '../../core/format.js';
+import { clockText, dateRange, dateShort, duration, listed } from '../../core/format.js';
 import { app } from '../../core/store.js';
 import { buildDays, groupDays, span, toMinutes } from '../../domain/workday.js';
 import { deleteSchedule, saveSchedule, saveSettings } from '../../services/settings.js';
@@ -14,6 +14,7 @@ import { empty, notice, pill } from '../../ui/parts.js';
 import { pick, setValue } from '../../ui/pick.js';
 import { planRail } from '../../ui/rail.js';
 import { toast } from '../../ui/toast.js';
+import { stamps } from '../../ui/trail.js';
 import { settingsPage } from './layout.js';
 
 const DAYS = [[1, 'Senin'], [2, 'Selasa'], [3, 'Rabu'], [4, 'Kamis'], [5, 'Jumat'], [6, 'Sabtu'], [7, 'Minggu']];
@@ -74,7 +75,7 @@ export default settingsPage('jam-kerja', {
 
 // Ringkasan ------------------------------------------------------------------------------------------------
 
-const breaksText = (s) => (s.water_breaks.length && s.water_break_minutes ? `Water break ${s.water_breaks.map((t) => t.slice(0, 5).replace(':', '.')).join(' dan ')}, ${s.water_break_minutes} menit.` : 'Tanpa water break.');
+const breaksText = (s) => (s.water_breaks.length && s.water_break_minutes ? `Water break ${listed(s.water_breaks.map((t) => clockText(t)))}, ${s.water_break_minutes} menit.` : 'Tanpa water break.');
 const lunchText = (day) => (day.lunch ? `istirahat ${span(day.lunch.start, day.lunch.end)}` : 'tanpa istirahat');
 const summary = (s) => groupDays(s.days).map(({ label, day }) => `${label} ${span(day.start, day.end)}, ${lunchText(day)}`).join('; ');
 
@@ -91,7 +92,7 @@ function overview() {
   const state = (x) => (x.end_date < date ? pill('Selesai') : x.start_date > date ? pill('Akan Datang', 'izin') : pill('Sedang Berlaku', 'hadir'));
   return html`<div class="columns is-roomy"><div>
     <div class="section-head"><h2>Jadwal Biasa</h2><a class="btn btn-quiet btn-sm" href="#${HOME}?jadwal=biasa">${icon('edit')}Ubah Jadwal</a></div>
-    ${week(now)}
+    ${week(now)}${stamps(now)}
     ${others.map((x) => html`<div style="margin-top:1.2rem">${notice(html`${x.start_date > date ? `Mulai ${dateShort(x.start_date)}` : `Jadwal lama${isFirst(x) ? '' : ` sejak ${dateShort(x.start_date)}`}`}: ${summary(x)}. ${!isFirst(x) && html`<a href="#${HOME}?jadwal=${x.id}">Buka</a>`}`, { name: 'history' })}</div>`)}
 
     <section class="section"><div class="section-head"><div style="display:flex;align-items:center;gap:.8rem"><h2>Jadwal Khusus</h2>${help('Menggantikan jadwal biasa pada rentang tanggalnya, misalnya selama bulan puasa. Setelah tanggalnya lewat, jam kerja kembali ke jadwal biasa dengan sendirinya.')}</div>
@@ -142,6 +143,7 @@ function editor(d) {
       ${section('Water Break', 'Tetap dihitung sebagai jam kerja. Kosongkan bila tidak ada.', html`<div class="grid">
         ${BREAKS.map((name, i) => field({ name, type: 'time', label: `Water Break ${i + 1}`, value: d.water_breaks[i]?.slice(0, 5), span: 4 }))}
         ${field({ name: 'water_break_minutes', type: 'number', label: 'Lama', value: d.water_break_minutes, min: 5, max: 60, suffix: 'menit', span: 6, required: true })}</div>`)}
+      ${d.id && stamps(d)}
       <div class="form-foot"><a class="btn btn-quiet" href="#${HOME}">Batal</a><button class="btn">Simpan Jadwal</button></div></form>`;
 }
 

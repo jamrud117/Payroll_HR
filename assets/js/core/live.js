@@ -1,7 +1,7 @@
 // Realtime: perubahan yang disimpan pengguna lain langsung terdengar di sini
 
 import { db } from './api.js';
-import { app, isApprover } from './store.js';
+import { app, isAdmin, isLead } from './store.js';
 
 const listeners = new Set();
 let channel = null;
@@ -34,10 +34,11 @@ export function startLive(onNotification) {
   });
   channel = db.channel('peoplehub');
   // Karyawan hanya mendengar datanya sendiri, supaya server tidak bekerja sia-sia.
-  const scope = isApprover() ? {} : mine;
+  const scope = isLead() ? {} : mine;
   for (const table of ['attendance', 'leave_requests', 'overtime_requests', 'attendance_corrections']) listen(table, scope);
   listen('notifications', mine, (payload) => payload.eventType === 'INSERT' && onNotification(payload.new));
-  for (const table of ['payroll_periods', 'company_settings', 'work_schedules', 'holidays', 'posts', 'post_comments']) listen(table);
+  for (const table of ['payroll_periods', 'company_settings', 'work_schedules', 'holidays', 'posts', 'post_comments', 'payroll_rules', 'departments']) listen(table);
+  if (isAdmin()) listen('day_plans');
   channel.subscribe();
 }
 

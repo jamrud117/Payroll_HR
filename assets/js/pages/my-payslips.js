@@ -19,7 +19,7 @@ export default {
         <td class="num strong up">${rupiah(s.net)}</td><td class="actions desktop-only">${icon('right')}</td></tr>`)}</tbody></table></div>`
       : empty('Belum Ada Slip Gaji', 'Anda akan mendapat notifikasi saat slip pertama terbit.', { name: 'slip' })}`, html`
     ${slips.length > 0 && yearly(slips)}
-    ${panel('Membaca Slip', html`<ul class="tips"><li><b>Overtime</b> adalah lembur yang sudah disetujui.</li><li><b>Absence Deduction</b> adalah potongan alfa dan izin tidak dibayar.</li><li><b>Income Tax (PPh21)</b> dihitung ulang setahun penuh di bulan Desember.</li></ul><p style="margin-top:1rem">Ada angka yang terasa keliru? Tanyakan ke HR sebelum bulan berikutnya ditutup.</p>`)}`),
+    ${panel('Membaca Slip', html`<ul class="tips"><li>Setiap angka sudah hasil akhir. Cara menghitungnya ditulis di sampingnya.</li><li><b>Overtime</b> adalah lembur yang sudah disetujui.</li><li><b>Income Tax (PPh21)</b> dihitung ulang setahun penuh di bulan Desember.</li></ul><p style="margin-top:1rem">Ada angka yang terasa keliru? Tanyakan ke HR sebelum bulan berikutnya ditutup.</p>`)}`),
 };
 
 /** Jumlah tahun terbaru yang ada slipnya */

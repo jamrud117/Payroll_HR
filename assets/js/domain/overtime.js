@@ -1,44 +1,75 @@
-// Upah lembur. Dasar: upah sejam = upah sebulan / 173.
-//   Hari kerja : jam pertama x1,5 dan jam berikutnya x2 (UU 27/2026 Pasal 116).
-//   Hari libur : pilihan "flat" = semua jam x2, atau "tiered" = berjenjang x2, x3, x4 (Pasal 125).
+// Upah lembur. Semua pengalinya dibaca dari aturan penggajian (rules.overtime), jadi bisa mengikuti perubahan peraturan.
 
-export function hourlyWage(salary, policy) {
-  const base = salary.basic_salary + (policy.overtime_base === 'basic_fixed' ? salary.position_allowance : 0);
-  return base / (policy.overtime_divisor || 173);
-}
+import { decimal } from '../core/format.js';
+
+const LABEL = { workday: 'hari kerja', holiday5: 'hari libur', holiday6: 'hari libur', holiday6_short: 'hari libur di hari kerja terpendek' };
+const isHoliday = (pattern) => pattern !== 'workday';
+export const patternLabel = (pattern) => LABEL[pattern];
 
 /**
- * Nilai lembur satu pengajuan, dalam rupiah (belum dibulatkan).
- * Jam libur sampai batas sehari masuk "Holiday Work", selebihnya "Holiday OT".
+ * Upah sejam = dasar upah dibagi 173. Dasarnya gaji pokok dan tunjangan tetap, dan tidak boleh
+ * kurang dari 75% seluruh upah bila ada tunjangan tidak tetap seperti uang makan.
+ * @param wage { basic, fixed, total }
  */
-export function overtimeValue(hours, dayType, hourly, policy, daysPerWeek = 5) {
-  if (dayType !== 'holiday') {
-    const factor = Math.min(hours, 1) * 1.5 + Math.max(0, hours - 1) * 2;
-    return { overtime: hourly * factor, holidayWork: 0, holidayOT: 0 };
-  }
-  const normal = daysPerWeek >= 6 ? 7 : 8;
-  const extra = Math.max(0, hours - normal);
-  const extraFactor = policy.overtime_holiday === 'tiered' ? Math.min(extra, 1) * 3 + Math.max(0, extra - 1) * 4 : extra * 2;
-  return { overtime: 0, holidayWork: hourly * Math.min(hours, normal) * 2, holidayOT: hourly * extraFactor };
+export function hourlyWage(wage, { base, divisor, floor }) {
+  const own = base === 'basic' ? wage.basic : wage.fixed;
+  return Math.max(own, (wage.total ?? 0) * (floor || 0) / 100) / (divisor || 173);
 }
 
-/** Uang makan lembur: sekian rupiah untuk setiap akumulasi N jam dalam satu periode */
-export function overtimeMeal(totalHours, policy) {
-  const step = Number(policy.overtime_meal_hours) || 0;
-  return step > 0 ? Math.floor(totalHours / step + 1e-9) * (Number(policy.overtime_meal_amount) || 0) : 0;
+/** [[1, 1.5], [null, 2]] menjadi '1 jam pertama 1,5 kali, sisanya 2 kali' */
+export const tiersText = (tiers) => tiers.map(([size, factor], i) => `${size == null ? (i ? 'sisanya' : 'semua jam') : `${decimal(size)} jam ${i ? 'berikutnya' : 'pertama'}`} ${decimal(factor)} kali`).join(', ');
+
+/** Jam yang dibayar setelah dibulatkan ke bawah per sekian menit. step 0 berarti dihitung persis. */
+const paidHours = (hours, step) => (step ? Math.floor(hours * 60 / step + 1e-9) * step / 60 : hours);
+
+/** Bobot satu lembur: 2 jam di hari kerja = 1,5 + 2 = 3,5 jam upah. first = jenjang pertama, rest = jenjang berikutnya. */
+export function weighOvertime(hours, pattern, rules) {
+  const paid = paidHours(Number(hours), rules.step);
+  let left = paid;
+  const parts = rules[pattern].map(([size, factor]) => {
+    const part = size == null ? left : Math.min(left, size);
+    left -= part;
+    return [part, part * factor];
+  });
+  const rest = parts.slice(1);
+  return { hours: paid, first: parts[0][1], firstHours: parts[0][0], rest: rest.reduce((t, [, w]) => t + w, 0), restHours: rest.reduce((t, [h]) => t + h, 0) };
 }
 
-export function summarizeOvertime(records, salary, policy, daysPerWeek) {
-  const hourly = hourlyWage(salary, policy);
-  const total = { hourly, overtime: 0, holidayWork: 0, holidayOT: 0, weekdayHours: 0, holidayHours: 0 };
-  for (const record of records) {
-    const hours = Number(record.hours);
-    const value = overtimeValue(hours, record.day_type, hourly, policy, daysPerWeek);
-    total.overtime += value.overtime;
-    total.holidayWork += value.holidayWork;
-    total.holidayOT += value.holidayOT;
-    total[record.day_type === 'holiday' ? 'holidayHours' : 'weekdayHours'] += hours;
+/** Berapa kali uang makan lembur dibayar: satu untuk setiap akumulasi N jam dalam satu periode */
+export const mealCount = (hours, rules) => (rules.meal_hours > 0 ? Math.floor(hours / rules.meal_hours + 1e-9) : 0);
+
+/** Jumlahkan semua lembur satu periode. records = [{ hours, pattern }] */
+export function summarizeOvertime(records, rules) {
+  const total = { weekdayHours: 0, holidayHours: 0, workday: 0, holiday: 0, holidayHoursFirst: 0, extra: 0, extraHours: 0 };
+  for (const { hours, pattern } of records) {
+    const w = weighOvertime(hours, pattern, rules);
+    if (isHoliday(pattern)) {
+      total.holidayHours += w.hours;
+      total.holiday += w.first;
+      total.holidayHoursFirst += w.firstHours;
+      total.extra += w.rest;
+      total.extraHours += w.restHours;
+    } else {
+      total.weekdayHours += w.hours;
+      total.workday += w.first + w.rest;
+    }
   }
-  total.meal = overtimeMeal(total.weekdayHours + total.holidayHours, policy);
   return total;
+}
+
+/** Senin pada minggu tanggal itu, sebagai kunci pengelompokan per minggu */
+const weekOf = (date) => {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - ((day.getUTCDay() || 7) - 1));
+  return day.toISOString().slice(0, 10);
+};
+const most = (records, key) => {
+  const sums = new Map();
+  for (const r of records) sums.set(key(r), (sums.get(key(r)) ?? 0) + Number(r.hours));
+  return Math.max(0, ...sums.values());
+};
+/** Jam lembur hari kerja terbanyak dalam sehari dan seminggu, untuk dibandingkan dengan batas 4 dan 18 jam */
+export function overtimePeaks(records) {
+  const workdays = records.filter((r) => !isHoliday(r.pattern));
+  return { day: most(workdays, (r) => r.work_date), week: most(workdays, (r) => weekOf(r.work_date)) };
 }

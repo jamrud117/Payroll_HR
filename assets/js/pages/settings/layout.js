@@ -4,8 +4,8 @@ import { $, html } from '../../core/dom.js';
 import { pageHead } from '../../ui/parts.js';
 
 const SECTIONS = [
-  ['perusahaan', 'Perusahaan Dan Lokasi'], ['jam-kerja', 'Jam Kerja'], ['cuti', 'Cuti Dan Izin'], ['libur', 'Hari Libur Dan Cuti Bersama'],
-  ['penggajian', 'Penggajian'], ['departemen', 'Departemen'], ['riwayat', 'Riwayat Perubahan'], ['cadangan', 'Cadangan Data'],
+  ['perusahaan', 'Perusahaan Dan Lokasi'], ['logo', 'Logo Dan Nama'], ['struktur', 'Struktur Organisasi'], ['jam-kerja', 'Jam Kerja'], ['libur', 'Hari Libur'],
+  ['cuti', 'Cuti Dan Izin'], ['persetujuan', 'Template Persetujuan'], ['penggajian', 'Aturan Penggajian'], ['riwayat', 'Riwayat Perubahan'], ['cadangan', 'Cadangan Data'],
 ];
 
 export const settingsPage = (key, definition) => ({

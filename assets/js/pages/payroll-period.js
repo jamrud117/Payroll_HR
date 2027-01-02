@@ -3,9 +3,11 @@ import { addDays } from '../core/date.js';
 import { today } from '../core/clock.js';
 import { dateRange, dateShort, dateTime, decimal, monthLong, rupiah } from '../core/format.js';
 import { app } from '../core/store.js';
+import { signer } from '../domain/identity.js';
+import { FLAGS } from '../domain/payroll.js';
 import { bpjsSheet, exportSheets, payrollSheet, taxSheet, transferSheet } from '../services/exports.js';
 import { calculatePeriod, deletePeriod, fillThr, getPeriod, listSlips, periodChecks, setPeriodStatus } from '../services/payroll.js';
-import { confirmDialog, openDialog } from '../ui/dialog.js';
+import { confirmDialog, formDialog } from '../ui/dialog.js';
 import { checkedValues, field, searchBox } from '../ui/form.js';
 import { icon } from '../ui/icon.js';
 import { openPop } from '../ui/popover.js';
@@ -16,10 +18,14 @@ import { toast, toastError } from '../ui/toast.js';
 
 const STEPS = [['Hitung', 'Gaji semua karyawan dihitung sekaligus'], ['Periksa', 'Bereskan daftar pemeriksaan, ubah komponen bila perlu'], ['Tutup Periode', 'Slip terbit dan terlihat karyawan'], ['Dibayar', 'Setelah transfer bank selesai']];
 const sum = (rows, get) => rows.reduce((total, row) => total + (Number(get(row)) || 0), 0);
+/** Yang tercatat di riwayat periode */
+const ACTS = { open: 'Dibuka', count: 'Dihitung', final: 'Ditutup', paid: 'Ditandai Dibayar', unpaid: 'Status Dibayar Dibatalkan', reopen: 'Dibuka Kembali' };
+const hasFlag = (slip, flag) => slip.employee.flags?.includes(flag);
+const flagged = (slips, flag) => slips.filter((s) => hasFlag(s, flag));
 const isEdited = ({ overrides: o }) => Boolean(o.note) || Object.keys(o.income ?? {}).length + Object.keys(o.deductions ?? {}).length > 0;
 
 export default {
-  tables: ['payroll_periods', 'attendance', 'overtime_requests', 'leave_requests', 'attendance_corrections', 'company_settings'],
+  tables: ['payroll_periods', 'attendance', 'overtime_requests', 'leave_requests', 'attendance_corrections', 'payroll_rules'],
 
   async load({ params }) {
     const period = await getPeriod(params.id);
@@ -29,7 +35,7 @@ export default {
   },
 
   view({ period: p, slips, checks }, { state }, parts) {
-    if (!p) return empty('Periode Tidak Ditemukan', 'Mungkin sudah dihapus.', { name: 'payroll', action: html`<a class="btn btn-quiet" href="#/penggajian">Ke Penggajian</a>` });
+    if (!p) return empty('Periode Tidak Ditemukan', 'Mungkin sudah dihapus.', { page: true, name: 'payroll', action: html`<a class="btn btn-quiet" href="#/penggajian">Ke Penggajian</a>` });
     const at = { draft: slips.length ? 1 : 0, final: 3, paid: 4 }[p.status];
     return board(html`
       ${pageHead(`Gaji ${monthLong(p.period_month)}`, {
@@ -40,18 +46,20 @@ export default {
       ${!slips.length ? empty('Gaji Belum Dihitung', 'Semua karyawan yang gajinya sudah terisi dihitung sekaligus. Hasilnya masih bisa diubah satu per satu.', { name: 'calc', action: html`<button class="btn" data-do="hitung">${icon('calc')}Hitung Semua</button>` })
         : html`${checks?.stale && html`<div style="margin-bottom:2rem">${notice('Ada absensi, lembur, data karyawan, atau pengaturan yang berubah setelah gaji dihitung. Hitung ulang dulu sebelum menutup periode; nilai yang Anda ubah sendiri tetap dipertahankan.', { tone: 'warn', name: 'warn' })}</div>`}
           <dl class="stats" style="margin-bottom:2.6rem">${stat('Karyawan', slips.length)}${stat('Pendapatan', rupiah(sum(slips, (s) => s.gross)))}${stat('Potongan', rupiah(sum(slips, (s) => s.total_deductions)))}${stat('Gaji Bersih', rupiah(sum(slips, (s) => s.net)))}${stat('BPJS Perusahaan', rupiah(sum(slips, (s) => Object.values(s.employer).reduce((a, b) => a + b, 0))))}</dl>
-          <div class="filters">${searchBox({ value: state.q, placeholder: 'Cari Karyawan', input: 'cari' })}${slips.some(isEdited) && html`<button type="button" class="chip" data-do="diubah" aria-pressed="${!!state.edited}">Diubah HR <span class="n">${slips.filter(isEdited).length}</span></button>`}</div>
+          <div class="filters">${searchBox({ value: state.q, placeholder: 'Cari Karyawan', input: 'cari' })}${slips.some(isEdited) && html`<button type="button" class="chip" data-do="saring" data-value="edited" aria-pressed="${state.only === 'edited'}">Diubah HR <span class="n">${slips.filter(isEdited).length}</span></button>`}
+            ${FLAGS[state.only] && html`<button type="button" class="chip" data-do="saring" data-value="${state.only}" aria-pressed="true">Perlu Diperiksa <span class="n">${flagged(slips, state.only).length}</span></button>`}</div>
           ${parts.list}
-          ${p.calculated_at && html`<p class="hint" style="margin-top:1.2rem">Terakhir dihitung ${dateTime(p.calculated_at)}.</p>`}`}`, html`
+`}`, html`
       ${panel('Langkah', html`<ol class="steps">${STEPS.map(([label, note], i) => html`<li class="${i < at ? 'done' : i === at ? 'now' : ''}" ${i === at && html`aria-current="step"`}><i>${i < at ? icon('check', 'icon-sm') : i + 1}</i><span>${label}<small>${note}</small></span></li>`)}</ol>`)}
-      ${checks && slips.length > 0 && panel('Pemeriksaan', issues(p, checks, slips))}`, 'late');
+      ${checks && slips.length > 0 && panel('Pemeriksaan', issues(p, checks, slips))}
+      ${p.trail.length > 0 && panel('Riwayat Periode', html`<div class="list">${[...p.trail].reverse().map((t) => html`<div class="row"><span class="row-main"><b>${ACTS[t.act]}</b><small>${signer(t)}</small></span><small class="muted nowrap">${dateTime(t.at)}</small></div>`)}</div>`)}`, 'late');
   },
 
   parts: {
     list({ period, slips }, { state }) {
       if (!slips?.length) return '';
       const words = (state.q ?? '').toLowerCase().split(/\s+/).filter(Boolean);
-      const { rows, bar } = paginate(slips.filter((s) => (!state.edited || isEdited(s)) && words.every((w) => `${s.employee.full_name} ${s.employee.employee_no} ${s.employee.department}`.toLowerCase().includes(w))), state.page, 40);
+      const { rows, bar } = paginate(slips.filter((s) => (!state.only || (state.only === 'edited' ? isEdited(s) : hasFlag(s, state.only))) && words.every((w) => `${s.employee.full_name} ${s.employee.employee_no} ${s.employee.department} ${s.employee.units?.join(' ')}`.toLowerCase().includes(w))), state.page, 40);
       if (!rows.length) return empty('Tidak Ada Yang Cocok', 'Ubah kata pencarian.', { name: 'search' });
       return html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Karyawan</th><th class="roomy-only">Jabatan</th><th class="num">Hadir</th><th class="num">Alfa</th><th class="num">Lembur</th><th class="num">Pendapatan</th><th class="num">Potongan</th><th class="num">Gaji Bersih</th><th><span class="sr-only">Perubahan HR</span></th></tr></thead>
         <tbody>${rows.map((s) => {
@@ -68,8 +76,9 @@ export default {
       Object.assign(ctx.state, { q: el.value, page: 1 });
       ctx.part('list');
     },
-    diubah(el, ctx) {
-      Object.assign(ctx.state, { edited: !ctx.state.edited, page: 1 });
+    saring(el, ctx) {
+      const { value } = el.dataset;
+      Object.assign(ctx.state, { only: ctx.state.only === value ? null : value, page: 1 });
       ctx.draw();
     },
     halaman(el, ctx) {
@@ -96,10 +105,9 @@ export default {
     },
     async bayar(el, ctx) {
       const { period } = ctx.data;
-      const result = await openDialog(html`<div class="dialog-body"><h2>Tandai Sudah Dibayar</h2>${field({ name: 'date', type: 'date', label: 'Tanggal Dibayar', value: period.pay_date ?? today(), required: true })}</div>
-        <div class="dialog-foot"><button type="button" class="btn btn-quiet" data-close>Batal</button><button class="btn" value="ya">Tandai Dibayar</button></div>`);
-      if (result?.value !== 'ya') return;
-      await setPeriodStatus(period.id, 'paid', result.data.date || null);
+      const result = await formDialog({ title: 'Tandai Sudah Dibayar', yes: 'Tandai Dibayar', fields: field({ name: 'date', type: 'date', label: 'Tanggal Dibayar', value: period.pay_date ?? today(), required: true }) });
+      if (!result) return;
+      await setPeriodStatus(period.id, 'paid', result.data.date);
       toast('Periode ditandai sudah dibayar.');
       await ctx.reload();
     },
@@ -131,8 +139,11 @@ const mainActions = (p, checks) => ({
 
 function openIssues(p, c, slips) {
   const tax = slips.filter((s) => s.tax.incomplete && s.overrides.deductions?.pph21 == null).length;
+  const ended = slips.filter((s) => s.employee.compensation > 0);
+  const old = slips.filter((s) => !s.lines.length).length;
   const until = p.end_date < today() ? p.end_date : addDays(today(), -1);
   return [
+    [old, `${old} slip masih memakai hitungan versi lama. Tekan Hitung Ulang`],
     [c.pending_requests, `${c.pending_requests} pengajuan pada periode ini belum diputuskan`, '#/persetujuan', 'Buka Persetujuan'],
     [c.missing_days, `${c.missing_days} hari kerja tanpa catatan absensi`, `#/kehadiran/alfa?dari=${p.start_date}&sampai=${until}`, 'Periksa'],
     [c.open_days, `${c.open_days} absen belum punya jam pulang`, `#/kehadiran/rekap?bulan=${p.end_date.slice(0, 7)}`, 'Lihat Rekap'],
@@ -141,13 +152,18 @@ function openIssues(p, c, slips) {
     [tax, `PPh 21 ${tax} karyawan memakai tarif bulanan karena slip tahun ini di aplikasi belum lengkap. Isi hasil hitungan tahunannya di slip`],
     [c.borrowed_leave, `${c.borrowed_leave} karyawan keluar sebelum hak cutinya mulai dan sudah memakai pinjam cuti. Bila perlu, isi potongannya di Potongan Lain pada slipnya`],
     [c.earlier_draft, `${c.earlier_draft} periode sebelumnya di tahun ini masih draf`, '#/penggajian', 'Lihat Periode'],
+    ...Object.entries(FLAGS).map(([flag, text]) => {
+      const n = flagged(slips, flag).length;
+      return [n, `${n} karyawan ${text}`, null, 'Lihat', flag];
+    }),
+    [ended.length, `Kontrak ${ended.map((s) => `${s.employee.full_name} berakhir, kompensasinya ${rupiah(s.employee.compensation)}`).join('; ')}. Bila belum dibayar, isi di slipnya`],
     [p.end_date >= today(), `Periode baru selesai ${dateShort(p.end_date)}, absensi sesudah hari ini belum ikut dihitung`],
   ].filter(([found]) => found);
 }
 
 function issues(p, checks, slips) {
   const list = openIssues(p, checks, slips);
-  return html`<ul class="issues">${list.length ? list.map(([, text, href, label]) => html`<li>${icon('alert')}<span>${text}.${href && html` <a class="link" href="${href}">${label}</a>`}</span></li>`) : html`<li class="ok">${icon('check-circle')}<span>Semua pemeriksaan beres.</span></li>`}</ul>`;
+  return html`<ul class="issues">${list.length ? list.map(([, text, href, label, flag]) => html`<li>${icon('alert')}<span>${text}.${href && html` <a class="link" href="${href}">${label}</a>`}${flag && html` <button type="button" class="link" data-do="saring" data-value="${flag}">${label}</button>`}</span></li>`) : html`<li class="ok">${icon('check-circle')}<span>Semua pemeriksaan beres.</span></li>`}</ul>`;
 }
 
 const MORE = {
@@ -156,11 +172,12 @@ const MORE = {
     const year = period.period_month.slice(0, 4);
     const eid = [...app.holidays.values()].find((h) => h.holiday_date.startsWith(year) && h.kind === 'nasional' && /idul fitri/i.test(h.name));
     const people = slips.map((s) => ({ id: s.employee_id, ...s.employee }));
-    const result = await openDialog(html`<div class="dialog-body"><h2>Isi THR</h2><p>Satu bulan gaji pokok dan tunjangan jabatan untuk masa kerja 12 bulan atau lebih, dan prorata untuk masa kerja 1 sampai 11 bulan.</p>
-      ${field({ name: 'date', type: 'date', label: 'Tanggal Hari Raya', value: eid?.holiday_date ?? today(), required: true, help: 'Masa kerja dihitung sampai tanggal ini.' })}
-      <div class="field"><span class="label">Karyawan</span>${employeePicker({ name: 'orang', employees: people, selected: people.map((e) => e.id) })}</div></div>
-      <div class="dialog-foot"><button type="button" class="btn btn-quiet" data-close>Batal</button><button class="btn" value="ya">Isi THR</button></div>`, { kind: 'wide' });
-    if (result?.value !== 'ya' || !result.data.date) return;
+    const result = await formDialog({
+      title: 'Isi THR', body: 'Satu bulan gaji pokok dan tunjangan tetap. Yang masa kerjanya belum penuh dihitung prorata, sesuai Pengaturan, Aturan Penggajian.', yes: 'Isi THR', kind: 'wide',
+      fields: html`${field({ name: 'date', type: 'date', label: 'Tanggal Hari Raya', value: eid?.holiday_date ?? today(), required: true, help: 'Masa kerja dihitung sampai tanggal ini.' })}
+      <div class="field"><span class="label">Karyawan</span>${employeePicker({ name: 'orang', employees: people, selected: people.map((e) => e.id) })}</div>`,
+    });
+    if (!result) return;
     const ids = new Set(checkedValues(result.form, 'orang'));
     await fillThr(period, ids, result.data.date);
     toast(`THR diisi untuk ${ids.size} karyawan.`);

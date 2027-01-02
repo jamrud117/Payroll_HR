@@ -12,6 +12,8 @@ const CONTENT = {
 };
 
 export default settingsPage('cadangan', {
+  tables: [],
+
   load: async () => ({ counts: await countRows(Object.keys(CONTENT)) }),
 
   view: ({ counts }) => html`<div class="columns is-roomy">

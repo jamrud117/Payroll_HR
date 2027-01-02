@@ -42,7 +42,7 @@ export default {
     const back = p.id ? `#/informasi/${p.id}` : '#/informasi';
     const live = isAdmin() && (!p.id || p.status === 'published');
     return board(html`
-      ${pageHead(p.id ? 'Ubah Informasi' : 'Tulis Informasi', { back: [back, p.id ? 'Kembali' : 'Informasi'], note: isAdmin() ? '' : 'Tampil untuk semua karyawan setelah disetujui HR.' })}
+      ${pageHead(p.id ? 'Ubah Informasi' : 'Tulis Informasi', { back: [back, p.id ? 'Kembali' : 'Informasi'], note: isAdmin() ? '' : 'Tampil untuk semua karyawan setelah disetujui.' })}
       <form data-do="simpan" data-input="pratinjau" novalidate>
         ${section('Tulisan', '', html`<div class="stack">
           <div class="field"><span class="label">Kategori</span><div class="chips">${Object.entries(POST_CATEGORY).map(([key, label]) => html`<label class="chip"><input type="radio" name="category" value="${key}" ${key === p.category && 'checked'}>${label}</label>`)}</div></div>
@@ -53,7 +53,7 @@ export default {
             <label class="upload">${icon('paperclip')}<span><b>Pilih File, Atau Seret Ke Sini</b><small class="muted">Misalnya surat edaran atau poster acara. Paling banyak 5 file, PDF maksimal 5 MB.</small></span>${fileInput}</label>
             ${parts.files}</div>
           ${toggle({ name: 'comments_open', label: 'Boleh Dikomentari', checked: p.comments_open })}</div>`)}
-        <div class="form-foot"><a class="btn btn-quiet" href="${back}">Batal</a><button class="btn">${live ? (p.id ? 'Simpan Perubahan' : 'Tampilkan Sekarang') : isAdmin() ? 'Simpan Perubahan' : 'Kirim Ke HR'}</button></div>
+        <div class="form-foot"><a class="btn btn-quiet" href="${back}">Batal</a><button class="btn">${live ? (p.id ? 'Simpan Perubahan' : 'Tampilkan Sekarang') : isAdmin() ? 'Simpan Perubahan' : 'Kirim'}</button></div>
       </form>`, html`
       ${panel('Pratinjau', html`<div data-preview></div>${parts.shown}`)}
       ${panel('Supaya Cepat Dimengerti', html`<ul class="tips"><li>Judul langsung menyebut pokoknya, misalnya "Kantor Libur 24 Desember".</li><li>Satu tulisan untuk satu kabar.</li><li>Untuk peraturan baru, tulis mulai berlakunya dan lampirkan suratnya.</li></ul>`)}`, 'form');
@@ -86,7 +86,7 @@ export default {
       const row = await saveWithFiles(`informasi/${app.me.id}`, ctx.state.files, (files) => savePost({ id: post.id ?? null, category, title, body, comments_open, files }));
       const dropped = post.files.filter((f) => !row.files.some((x) => x.path === f.path)).map((f) => f.path);
       if (dropped.length) await removeFiles(dropped).catch(console.error);
-      toast(row.status === 'published' ? (post.id ? 'Perubahan disimpan.' : 'Informasi sudah tampil untuk semua karyawan.') : isAdmin() ? 'Perubahan disimpan.' : 'Terkirim ke HR. Anda diberi tahu setelah diputuskan.');
+      toast(row.status === 'published' ? (post.id ? 'Perubahan disimpan.' : 'Informasi sudah tampil untuk semua karyawan.') : isAdmin() ? 'Perubahan disimpan.' : 'Terkirim. Anda diberi tahu setelah diputuskan.');
       ctx.go(`/informasi/${row.id}`);
     },
   },

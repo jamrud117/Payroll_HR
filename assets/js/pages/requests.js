@@ -1,7 +1,8 @@
 import { html } from '../core/dom.js';
 import { today } from '../core/clock.js';
-import { dateShort } from '../core/format.js';
+import { dateShort, dateTime } from '../core/format.js';
 import { app } from '../core/store.js';
+import { lastDecision, signer } from '../domain/identity.js';
 import { leaveBalances } from '../services/employees.js';
 import { myRequests } from '../services/requests.js';
 import { agendaPanel } from '../ui/agenda.js';
@@ -31,7 +32,7 @@ export default {
       ${list.length ? html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Pengajuan</th><th>Tanggal</th><th>Lama</th><th>Diajukan</th><th>Diputuskan</th><th>Status</th></tr></thead>
         <tbody>${list.map((r) => html`<tr data-href="${r.link}"><td><span class="person"><span class="row-icon">${icon(r.icon)}</span><a href="${r.link}" class="strong" style="text-decoration:none">${r.title}</a></span></td>
           <td class="nowrap wide">${r.when}<span class="phone-only">, ${r.amount}</span></td><td class="desktop-only">${r.amount}</td><td class="nowrap desktop-only">${dateShort(r.created_at.slice(0, 10))}</td>
-          <td class="desktop-only">${r.decided_at ? html`${r.decider?.full_name ?? 'HR'}<small>${dateShort(r.decided_at.slice(0, 10))}</small>` : html`<span class="muted">-</span>`}</td><td class="up">${requestPill(r.status)}</td></tr>`)}</tbody></table></div>`
+          <td class="wide">${r.decided_at ? html`${signer(lastDecision(r.flow))}<small>${dateTime(r.decided_at)}</small>` : r.waiting.length ? html`<span class="muted">Menunggu ${r.waiting.map((w) => w.name).join(', ')}</span>` : html`<span class="muted desktop-only">-</span>`}</td><td class="up">${requestPill(r.status)}</td></tr>`)}</tbody></table></div>`
         : tab ? empty('Tidak Ada Di Sini', 'Tidak ada pengajuan dengan status ini.', { name: 'request' })
         : html`<section class="section"><div class="section-head"><div><h2>Belum Ada Pengajuan</h2><p>Setelah dikirim, statusnya bisa dipantau di halaman ini. Mulai dari salah satu ini.</p></div></div>${commonTypes()}</section>`}`, html`
       ${panel('Cuti Tahunan', balanceView(balance))}

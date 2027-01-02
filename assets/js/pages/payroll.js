@@ -2,11 +2,13 @@ import { $, html } from '../core/dom.js';
 import { thisMonth } from '../core/clock.js';
 import { addDays, addMonths, monthEnd } from '../core/date.js';
 import { dateRange, dateShort, monthLong, rupiah } from '../core/format.js';
-import { app, isWorkday } from '../core/store.js';
+import { isWorkday } from '../core/store.js';
 import { periodRange } from '../domain/payroll.js';
+import { taxPolicy } from '../domain/rules.js';
 import { PERIOD_STATUS } from '../domain/status.js';
 import { calculatePeriod, listPeriods, openPeriod } from '../services/payroll.js';
-import { openDialog } from '../ui/dialog.js';
+import { listRules, rulesAt } from '../services/rules.js';
+import { formDialog } from '../ui/dialog.js';
 import { field } from '../ui/form.js';
 import { icon } from '../ui/icon.js';
 import { board, empty, pageHead, panel, pill } from '../ui/parts.js';
@@ -16,11 +18,14 @@ import { toast } from '../ui/toast.js';
 const total = (slips, key) => slips.reduce((t, s) => t + Number(s[key]), 0);
 
 export default {
-  tables: ['payroll_periods'],
+  tables: ['payroll_periods', 'payroll_rules'],
 
-  load: async () => ({ periods: await listPeriods() }),
+  async load() {
+    const [periods, versions] = await Promise.all([listPeriods(), listRules()]);
+    return { periods, versions };
+  },
 
-  view: ({ periods }) => board(html`
+  view: ({ periods, versions }) => board(html`
     ${pageHead('Penggajian', { note: 'Gaji dihitung dari absensi, lembur yang disetujui, dan data gaji karyawan.', actions: html`<button class="btn" data-do="buka">${icon('plus')}Buka Periode</button>` })}
     ${periods.length ? html`<div class="table-wrap"><table class="table table-cards"><thead><tr><th>Periode</th><th class="medium-only">Tanggal</th><th class="num">Karyawan</th><th class="num">Pendapatan</th><th class="num">Potongan</th><th class="num">Gaji Bersih</th><th>Status</th></tr></thead>
       <tbody>${periods.map((p) => html`<tr data-href="#/penggajian/${p.id}"><td><a class="strong" href="#/penggajian/${p.id}" style="text-decoration:none">${monthLong(p.period_month)}</a></td>
@@ -29,26 +34,23 @@ export default {
     : empty('Belum Ada Periode Gaji', 'Buka periode untuk menghitung gaji semua karyawan sekaligus.', { name: 'payroll' })}`, html`
     ${yearly(periods)}
     ${panel('Urutannya', html`<ol class="tips is-steps"><li><b>Buka Periode.</b> Gaji semua karyawan langsung dihitung.</li><li><b>Periksa.</b> Bereskan pengajuan yang menunggu dan hari tanpa catatan, lalu ubah komponen bila perlu.</li><li><b>Tutup Periode.</b> Slip terbit untuk karyawan.</li><li><b>Tandai Dibayar</b> setelah transfer selesai.</li></ol>`, ['#/panduan', 'Panduan'])}
-    ${panel('Aturan Yang Dipakai', html`<div class="list">
-      <div class="row"><span class="row-main">Tutup Buku</span><b>${app.settings.payroll_policy.cutoff_day ? `Tanggal ${app.settings.payroll_policy.cutoff_day}` : 'Akhir Bulan'}</b></div>
-      <div class="row"><span class="row-main">PPh 21</span><b>${app.settings.payroll_policy.tax_method === 'ter' ? 'Otomatis' : 'Manual'}</b></div>
-      <div class="row"><span class="row-main">Lembur Hari Libur</span><b>${app.settings.payroll_policy.overtime_holiday === 'tiered' ? 'Berjenjang' : '2 Kali'}</b></div></div>`, ['#/pengaturan/penggajian', 'Atur'])}`, 'late'),
+    ${currentRules(rulesAt(versions, `${thisMonth()}-01`))}`, 'late'),
 
   actions: {
     async buka(el, ctx) {
       const taken = new Set(ctx.data.periods.map((p) => p.period_month.slice(0, 7)));
       const latest = ctx.data.periods[0]?.period_month.slice(0, 7);
       const suggestion = latest ? addMonths(latest, 1) : thisMonth();
-      const result = await openDialog(html`<div class="dialog-body"><h2>Buka Periode Gaji</h2>
-        ${field({ name: 'month', type: 'month', label: 'Bulan', value: suggestion, required: true })}
-        <div class="grid">${field({ name: 'start', type: 'date', label: 'Absensi Dari', required: true, span: 6, help: 'Absensi dan lembur pada rentang ini yang dihitung. Tanggal tutup buku bisa diatur di Pengaturan, Penggajian.' })}${field({ name: 'end', type: 'date', label: 'Sampai', required: true, span: 6 })}</div>
-        ${field({ name: 'pay', type: 'date', label: 'Tanggal Gajian', required: true })}</div>
-        <div class="dialog-foot"><button type="button" class="btn btn-quiet" data-close>Batal</button><button class="btn" value="ya">Buka Dan Hitung</button></div>`, {
+      const result = await formDialog({
+        title: 'Buka Periode Gaji', yes: 'Buka Dan Hitung', rules: { end: (d) => (d.end < d.start ? 'Tidak boleh sebelum tanggal mulai.' : '') },
+        fields: html`${field({ name: 'month', type: 'month', label: 'Bulan', value: suggestion, required: true })}
+          <div class="grid">${field({ name: 'start', type: 'date', label: 'Absensi Dari', required: true, span: 6, help: 'Absensi dan lembur pada rentang ini yang dihitung. Tanggal tutup buku bisa diatur di Pengaturan, Penggajian.' })}${field({ name: 'end', type: 'date', label: 'Sampai', required: true, span: 6 })}</div>
+          ${field({ name: 'pay', type: 'date', label: 'Tanggal Gajian', required: true })}`,
         onOpen(box) {
           const { month, start, end, pay } = $('form', box).elements;
           const fill = () => {
             if (!month.value) return;
-            const range = periodRange(month.value, app.settings.payroll_policy.cutoff_day);
+            const range = periodRange(month.value, rulesAt(ctx.data.versions, `${month.value}-01`).rules.cutoff_day);
             setValue(start, range.start);
             setValue(end, range.end);
             setValue(pay, lastWorkday(month.value));
@@ -57,7 +59,7 @@ export default {
           month.addEventListener('change', fill);
         },
       });
-      if (result?.value !== 'ya') return;
+      if (!result) return;
       const { month, start, end, pay } = result.data;
       if (taken.has(month)) {
         toast(`Periode ${monthLong(month)} sudah ada.`, { error: true });
@@ -79,6 +81,12 @@ export default {
   },
 };
 
+function currentRules({ start_month: start, rules }) {
+  const line = (label, value) => html`<div class="row"><span class="row-main">${label}</span><b>${value}</b></div>`;
+  return panel('Aturan Yang Berlaku', html`<div class="list">${line('Sejak', monthLong(start))}${line('Tutup Buku', rules.cutoff_day ? `Tanggal ${rules.cutoff_day}` : 'Akhir Bulan')}
+    ${line('Upah Minimum', rupiah(rules.wage.minimum))}${line('PPh 21', rules.tax.method === 'auto' ? 'Otomatis' : 'Diisi Sendiri')}</div><p style="margin-top:.9rem">Kebijakan pajak: ${taxPolicy(rules).name}.</p>`, ['#/pengaturan/penggajian', 'Atur']);
+}
+
 /** Jumlah gaji tahun terakhir yang ada periodenya */
 function yearly(periods) {
   if (!periods.length) return '';
@@ -90,6 +98,6 @@ function yearly(periods) {
 
 function lastWorkday(month) {
   let date = monthEnd(month);
-  while (!isWorkday(date)) date = addDays(date, -1);
+  while (!isWorkday(date, null)) date = addDays(date, -1);
   return date;
 }

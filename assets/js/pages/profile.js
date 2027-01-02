@@ -4,7 +4,8 @@ import { today } from '../core/clock.js';
 import { fullMonths } from '../core/date.js';
 import { dateLong, dateShort } from '../core/format.js';
 import { app } from '../core/store.js';
-import { EMPLOYMENT, ROLE } from '../domain/status.js';
+import { signed } from '../domain/identity.js';
+import { EMPLOYMENT, roleOf } from '../domain/status.js';
 import { getEmployee, leaveBalances, updateMyProfile } from '../services/employees.js';
 import { openFile } from '../services/files.js';
 import { field, password, section, textarea, validate } from '../ui/form.js';
@@ -12,6 +13,7 @@ import { icon } from '../ui/icon.js';
 import { balanceView } from '../ui/leave-balance.js';
 import { avatar, board, pairs, panel } from '../ui/parts.js';
 import { toast } from '../ui/toast.js';
+import { unitPath } from '../ui/unit.js';
 
 export const tenure = (join, until) => {
   const months = fullMonths(join, until);
@@ -29,10 +31,10 @@ export default {
   view({ me, documents, balance }) {
     const d = me.details;
     return board(html`
-      <header class="page-head"><div class="person" style="gap:1.6rem">${avatar(me.full_name, 'avatar-lg')}<span><h1 tabindex="-1">${me.full_name}</h1><p>${[me.position, me.department].filter(Boolean).join(', ') || me.employee_no}</p></span></div>
+      <header class="page-head"><div class="person" style="gap:1.6rem">${avatar(me.full_name, 'avatar-lg')}<span><h1 tabindex="-1">${me.full_name}</h1><p>${me.position || me.employee_no}</p><p>${unitPath(me.unit_id)}</p></span></div>
         <div class="page-actions"><button class="btn btn-quiet" data-do="keluar">${icon('logout')}Keluar</button></div></header>
       ${section('Data Kerja', 'Dikelola oleh HR.', pairs([
-        ['ID Karyawan', me.employee_no], ['Email Login', me.email], ['Peran Di Aplikasi', ROLE[me.role]], ['Status', EMPLOYMENT[me.employment_type]],
+        ['ID Karyawan', me.employee_no], ['Email Login', me.email], ['Peran Di Aplikasi', roleOf(me)], ['Status', EMPLOYMENT[me.employment_type]],
         ['Tanggal Masuk', dateLong(me.join_date)], ['Masa Kerja', tenure(me.join_date, today())], me.contract_end_date && ['Akhir Kontrak', dateShort(me.contract_end_date)],
       ].filter(Boolean)))}
       ${section('Data Pribadi', 'Hubungi HR bila ada yang perlu diperbaiki.', pairs([
@@ -46,7 +48,7 @@ export default {
         ${field({ name: 'emergency_phone', type: 'tel', label: 'Nomor Kontak Darurat', value: d.emergency_phone, span: 6 })}</div>
         <p style="margin-top:1.8rem"><button class="btn">Simpan Kontak</button></p>`)}</form>`, html`
       ${balance && panel('Cuti Tahunan', balanceView(balance), ['#/pengajuan', 'Pengajuan Saya'])}
-      ${documents.length > 0 && panel('Dokumen', html`<div class="list">${documents.map((x) => html`<button class="row" type="button" data-do="buka" data-path="${x.path}"><span class="row-icon">${icon('file')}</span><span class="row-main"><b>${x.name}</b><small>${dateShort(x.created_at.slice(0, 10))}</small></span>${icon('right')}</button>`)}</div><p class="hint" style="margin-top:.9rem">Hanya Anda dan HR yang bisa membukanya.</p>`)}
+      ${documents.length > 0 && panel('Dokumen', html`<div class="list">${documents.map((x) => html`<button class="row" type="button" data-do="buka" data-path="${x.path}"><span class="row-icon">${icon('file')}</span><span class="row-main"><b>${x.name}</b><small>${x.made_by ? `Diunggah ${signed(x.made_by)}` : dateShort(x.created_at.slice(0, 10))}</small></span>${icon('right')}</button>`)}</div><p class="hint" style="margin-top:.9rem">Hanya Anda dan HR yang bisa membukanya.</p>`)}
       ${panel('Ganti Password', html`<form data-do="password" class="stack" novalidate><input type="hidden" autocomplete="username" value="${me.email}">
         ${password({ name: 'old', label: 'Password Sekarang', autocomplete: 'current-password' })}
         ${password({ name: 'new', label: 'Password Baru', hint: 'Minimal 8 karakter, campur huruf dan angka.' })}

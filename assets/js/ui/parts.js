@@ -24,7 +24,8 @@ export function person(employee, { href, note } = {}) {
   return href ? html`<a class="person" href="${href}">${content}</a>` : html`<span class="person">${content}</span>`;
 }
 
-export const empty = (title, text, { name = 'file', action } = {}) => html`<div class="empty">${icon(name)}<b>${title}</b>${text && html`<p>${text}</p>`}${action}</div>`;
+/** Keadaan kosong. page: pesannya mengisi seluruh halaman, jadi judulnya judul halaman. */
+export const empty = (title, text, { name = 'file', action, page } = {}) => html`<div class="empty">${icon(name)}${page ? html`<h1 tabindex="-1">${title}</h1>` : html`<b>${title}</b>`}${text && html`<p>${text}</p>`}${action}</div>`;
 
 export const notice = (content, { tone = '', name = 'info' } = {}) => html`<div class="notice ${tone}">${icon(name)}<div>${content}</div></div>`;
 

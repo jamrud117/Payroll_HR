@@ -6,6 +6,7 @@ import { app, isWorkday } from '../core/store.js';
 import { timeValue } from '../domain/workday.js';
 import { attendanceOf } from '../services/attendance.js';
 import { myRequests, submitCorrection } from '../services/requests.js';
+import { showApprovers } from '../ui/approvers.js';
 import { field, section, textarea, validate } from '../ui/form.js';
 import { icon } from '../ui/icon.js';
 import { attendancePill, board, notice, pageHead, panel, requestPill } from '../ui/parts.js';
@@ -48,11 +49,16 @@ export default {
         ${section('Alasan', '', textarea({ name: 'reason', label: 'Kenapa Perlu Dikoreksi', required: true, placeholder: 'Contoh: HP tertinggal di loker saat pulang' }))}
         <div class="form-foot"><a class="btn btn-quiet" href="#/absensi">Batal</a><button class="btn">Kirim Koreksi</button></div>
       </form>`, html`
+      <div data-approvers></div>
       ${panel('Mungkin Perlu Dikoreksi', doubts.length
         ? html`<div class="list">${doubts.slice(0, 6).map((d) => html`<button type="button" class="row" data-do="tanggal" data-value="${d.date}"><span class="row-main"><b>${dayMonth(d.date)}</b><small>${d.note}</small></span>${icon('right')}</button>`)}</div>`
         : html`<p>Catatan absensi Anda sebulan terakhir sudah lengkap.</p>`, ['#/absensi', 'Absensi Saya'])}
       ${past.length > 0 && panel('Koreksi Terakhir', html`<div class="list">${past.slice(0, 4).map((p) => html`<a class="row" href="${p.link}"><span class="row-main"><b>${p.when}</b><small>${p.amount}</small></span>${requestPill(p.status)}</a>`)}</div>`)}
-      ${panel('Ketentuan', html`<ul class="tips"><li>Yang memutuskan koreksi adalah atasan atau HR.</li><li>Untuk tanggal yang lebih lama, minta HR mencatatnya lewat Catat Kehadiran.</li></ul>`)}`, 'form');
+      ${panel('Ketentuan', html`<ul class="tips"><li>Jam di absensi baru berubah setelah koreksinya disetujui.</li><li>Untuk tanggal yang lebih lama, minta HR mencatatnya lewat Catat Kehadiran.</li></ul>`)}`, 'form');
+  },
+
+  ready(root) {
+    showApprovers(root, app.me.id, 'koreksi');
   },
 
   actions: {

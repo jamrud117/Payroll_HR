@@ -7,6 +7,7 @@ import { field, section, select, toggle, validate } from '../../ui/form.js';
 import { icon } from '../../ui/icon.js';
 import { pill } from '../../ui/parts.js';
 import { toast } from '../../ui/toast.js';
+import { stamps } from '../../ui/trail.js';
 import { settingsPage } from './layout.js';
 
 const KINDS = Object.entries(STATUS).filter(([key]) => key !== 'hadir' && key !== 'alfa').map(([key, s]) => [key, s.label]);
@@ -26,7 +27,7 @@ export default settingsPage('cuti', {
     async aturan(form, ctx) {
       const d = validate(form);
       if (!d) return;
-      await saveSettings({ annual_leave_quota: Number(d.annual_leave_quota), leave_min_service_months: Number(d.leave_min_service_months), leave_advance_max: Number(d.leave_advance_max), manager_can_approve: d.manager_can_approve });
+      await saveSettings({ annual_leave_quota: Number(d.annual_leave_quota), leave_min_service_months: Number(d.leave_min_service_months), leave_advance_max: Number(d.leave_advance_max) });
       toast('Aturan cuti disimpan.');
       ctx.draw();
     },
@@ -61,10 +62,9 @@ function overview() {
     <div class="columns is-roomy"><form data-do="aturan" novalidate>${section('Aturan Cuti Tahunan', 'Jatah tiap orang bisa diatur berbeda di halaman karyawannya.', html`<div class="grid">
       ${field({ name: 'annual_leave_quota', type: 'number', label: 'Jatah Bawaan Karyawan Baru', value: s.annual_leave_quota, min: 0, max: 60, suffix: 'hari setahun', span: 6, required: true })}
       ${field({ name: 'leave_min_service_months', type: 'number', label: 'Boleh Diambil Setelah', value: s.leave_min_service_months, min: 0, max: 60, suffix: 'bulan bekerja', span: 6, required: true })}
-      ${field({ name: 'leave_advance_max', type: 'number', label: 'Batas Pinjam Cuti', value: s.leave_advance_max, min: 0, max: 60, suffix: 'hari', span: 6, required: true, help: 'Untuk karyawan yang masa kerjanya belum cukup. Pinjam cuti selalu diputuskan HR, dan harinya dipotong dari jatah saat hak cutinya mulai. Isi 0 untuk menutup pinjam cuti.' })}</div>
-      <div style="margin-top:1.2rem">${toggle({ name: 'manager_can_approve', label: 'Atasan Boleh Menyetujui Pengajuan', checked: s.manager_can_approve, help: 'Atasan menyetujui pengajuan karyawan di departemennya. Bila dimatikan, hanya HR yang bisa memutuskan.' })}</div>
+      ${field({ name: 'leave_advance_max', type: 'number', label: 'Batas Pinjam Cuti', value: s.leave_advance_max, min: 0, max: 60, suffix: 'hari', span: 6, required: true, help: 'Untuk karyawan yang masa kerjanya belum cukup. Harinya dipotong dari jatah saat hak cutinya mulai. Isi 0 untuk menutup pinjam cuti.' })}</div>
       <p style="margin-top:1.8rem"><button class="btn btn-quiet">Simpan Aturan</button></p>
-      <p class="hint" style="margin-top:1.8rem">Cuti bersama yang memotong saldo diatur per tanggal di <a class="link" href="#/pengaturan/libur">Hari Libur Dan Cuti Bersama</a>.</p>`)}</form>
+      <p class="hint" style="margin-top:1.8rem">Cuti bersama yang memotong saldo diatur per tanggal di <a class="link" href="#/pengaturan/libur">Hari Libur Dan Cuti Bersama</a>. Siapa yang menyetujui diatur di <a class="link" href="#/pengaturan/persetujuan">Template Persetujuan</a>.</p>`)}</form>
     <section class="section"><div class="section-head"><h2>Jenis Cuti Dan Izin</h2><a class="btn btn-quiet btn-sm" href="#/pengaturan/cuti?jenis=baru">${icon('plus')}Tambah Jenis</a></div>
       <div class="list">${types.map((t) => html`<a class="row is-tagged" href="#/pengaturan/cuti?jenis=${t.code}"><span class="row-main"><b>${t.name}</b><small>${t.description}${!t.employee_can_request && ' Hanya diisi HR.'}</small></span>
         <span class="row-tags">${EFFECTS.filter(([key]) => t[key]).map(([, label]) => pill(label))}${!t.is_active && pill('Nonaktif', 'alfa')}</span>${icon('right')}</a>`)}</div></section></div>`;
@@ -83,4 +83,5 @@ const editor = (t) => html`<form data-do="simpan" novalidate>
     ${EFFECTS.map(([name, , label]) => toggle({ name, label, checked: t[name] }))}
     ${toggle({ name: 'employee_can_request', label: 'Bisa Diajukan Sendiri Oleh Karyawan', checked: t.employee_can_request })}
     ${toggle({ name: 'is_active', label: 'Aktif', checked: t.is_active })}</div></div>
+  ${stamps(t)}
   <div class="form-foot"><a class="btn btn-quiet" href="#/pengaturan/cuti">Batal</a><button class="btn">Simpan Jenis</button></div></form>`;

@@ -3,16 +3,20 @@
 import { html, withLinks } from '../core/dom.js';
 import { ago, dateTime } from '../core/format.js';
 import { app, isAdmin, loadApp } from '../core/store.js';
+import { awaited, lastDecision, signed } from '../domain/identity.js';
 import { POST_CATEGORY, POST_STATUS, unitOf } from '../domain/status.js';
 import { openFile, removeFiles } from '../services/files.js';
 import { addComment, decidePost, deleteComment, deletePost, listPosts, openPost, setPost } from '../services/posts.js';
 import { addFiles, dropFile, fileInput, fileView, loadPhotos, openPhoto, pickedFiles, saveWithFiles } from '../ui/attachments.js';
 import { askDialog, confirmDialog } from '../ui/dialog.js';
+import { printPost } from '../ui/documents.js';
 import { icon } from '../ui/icon.js';
 import { avatar, board, empty, gauge, notice, pageHead, panel, pill } from '../ui/parts.js';
+import { askPin, pinText } from '../ui/pin.js';
 import { openPop } from '../ui/popover.js';
 import { postRow } from '../ui/post-row.js';
 import { toast, toastError } from '../ui/toast.js';
+import { trailView } from '../ui/trail.js';
 
 /** Kelompok file di halaman ini: milik tulisannya, lalu milik tiap komentar */
 const groups = (post) => [post.files, ...post.thread.map((c) => c.files)];
@@ -21,33 +25,36 @@ const pathsOf = (files) => files.map((f) => f.path);
 const tidyFiles = (files) => files.length && removeFiles(pathsOf(files)).catch(console.error);
 
 export default {
-  tables: ['posts', 'post_comments'],
+  tables: ['posts', 'post_comments', 'notifications'],
 
-  async load({ params, data }) {
+  async load({ params }) {
     const [post, others] = await Promise.all([openPost(params.id), listPosts({ limit: 6 })]);
     // Angka belum dibaca di menu ikut berkurang begitu tulisannya dibuka
-    if (!data && app.unreadPosts) loadApp().catch(console.error);
+    if (app.unreadPosts) loadApp().catch(console.error);
     return { post, others: others.rows.filter((p) => p.id !== params.id).slice(0, 5) };
   },
 
   view({ post: p, others }, { state }, parts) {
-    if (!p) return empty('Informasi Tidak Ditemukan', 'Mungkin sudah dihapus, atau belum disetujui HR.', { name: 'news', action: html`<a class="btn btn-quiet" href="#/informasi">Ke Informasi</a>` });
+    if (!p) return empty('Informasi Tidak Ditemukan', 'Mungkin sudah dihapus, atau belum disetujui.', { page: true, name: 'news', action: html`<a class="btn btn-quiet" href="#/informasi">Ke Informasi</a>` });
     const mine = p.author.id === app.me.id;
     const live = p.status === 'published';
+    const deciding = p.can_decide || p.can_override;
     return board(html`
       ${pageHead(p.title, {
         back: ['#/informasi', 'Informasi'],
         actions: isAdmin() ? html`<button class="btn btn-quiet" data-do="lain" aria-expanded="false">${icon('more')}Lainnya</button>`
-          : mine && !live && html`<button class="btn btn-danger" data-do="hapus">${icon('trash')}Hapus</button><a class="btn btn-quiet" href="#/informasi/${p.id}/ubah">${icon('edit')}Ubah</a>`,
+          : mine && !live ? html`<button class="btn btn-danger" data-do="hapus">${icon('trash')}Hapus</button><a class="btn btn-quiet" href="#/informasi/${p.id}/ubah">${icon('edit')}Ubah</a>`
+            : live && html`<button class="btn btn-quiet" data-do="cetak">${icon('print')}Cetak</button>`,
       })}
       <article class="article">
         <div class="person">${avatar(p.author.full_name)}<span><b>${p.author.full_name}</b><small>${unitOf(p.author)}</small></span></div>
         ${!live && html`<div style="margin-bottom:2rem">${verdict(p, mine)}</div>`}
         <div class="prose">${withLinks(p.body)}</div>
         ${fileView(p.files)}
-        <p class="post-meta" style="margin-top:2.2rem"><span>${POST_CATEGORY[p.category]}</span><span>${live ? `Tampil ${dateTime(p.published_at)}` : `Ditulis ${dateTime(p.created_at)}`}</span>${p.edited_at && html`<span>Diubah ${dateTime(p.edited_at)}</span>`}</p>
+        ${history(p, live)}
       </article>
-      ${isAdmin() && p.status === 'pending' && html`<div class="form-foot"><button class="btn btn-quiet" data-do="tolak">Tolak</button><button class="btn" data-do="setujui">Setujui Dan Tampilkan</button></div>`}
+      ${!live && html`<section class="section"><div class="section-head"><div><h2>Persetujuan</h2><p>Mengikuti template ${p.flow.template}.</p></div></div>${trailView(p, { by: { name: p.author.full_name, title: unitOf(p.author) }, at: p.created_at, verb: 'Ditulis' })}</section>`}
+      ${deciding && html`<div class="form-foot"><button class="btn btn-quiet" data-do="tolak">Tolak</button><button class="btn" data-do="setujui">${p.can_override ? 'Setujui Mewakili' : 'Setujui'}</button></div>`}
       ${live && comments(p, state, parts)}`, html`
       ${p.readers && panel('Sudah Dibaca', readers(p.readers))}
       ${others.length > 0 && panel('Informasi Lain', html`<div class="feed is-single">${others.map((x) => postRow(x, { brief: true }))}</div>`, ['#/informasi', 'Lihat Semua'])}`, 'form');
@@ -97,8 +104,8 @@ export default {
     },
     async setujui(el, ctx) {
       await decidePost(ctx.data.post.id, true);
-      toast('Sudah tampil untuk semua karyawan.');
       await ctx.reload();
+      toast(ctx.data.post.status === 'published' ? 'Sudah tampil untuk semua karyawan.' : 'Disetujui, dan diteruskan ke tahap berikutnya.');
     },
     async tolak(el, ctx) {
       const note = await askDialog({ title: 'Tolak Tulisan Ini?', body: 'Penulisnya bisa memperbaiki lalu mengirim lagi.', label: 'Alasan Penolakan', yes: 'Tolak', danger: true });
@@ -108,12 +115,14 @@ export default {
       ctx.go('/informasi?tab=antrean');
     },
     hapus: (el, ctx) => remove(ctx),
+    cetak: (el, ctx) => printPost(ctx.data.post),
     lain(el, ctx) {
       const { post: p } = ctx.data;
       const live = p.status === 'published';
       const box = openPop(el, html`
         <a href="#/informasi/${p.id}/ubah">${icon('edit')}Ubah Tulisan</a>
-        ${live && html`<button type="button" data-x="sematkan">${icon('stick')}${p.pinned ? 'Lepas Sematan' : 'Sematkan Di Atas'}</button>
+        <button type="button" data-x="cetak">${icon('print')}Cetak</button>
+        ${live && html`${p.pinned && html`<button type="button" data-x="lepas">${icon('stick')}Lepas Sematan</button>`}<button type="button" data-x="sematkan">${icon('stick')}${p.pinned ? 'Ganti Lama Sematan' : 'Sematkan Di Atas'}</button>
         <button type="button" data-x="komentar">${icon(p.comments_open ? 'lock' : 'unlock')}${p.comments_open ? 'Tutup Komentar' : 'Buka Komentar'}</button>`}
         <hr><button type="button" class="danger" data-x="hapus">${icon('trash')}Hapus</button>`);
       box?.addEventListener('click', (event) => {
@@ -126,9 +135,15 @@ export default {
 
 const MORE = {
   async sematkan(ctx) {
-    const { post } = ctx.data;
-    await setPost(post.id, { pinned: !post.pinned });
-    toast(post.pinned ? 'Sematan dilepas.' : 'Disematkan di paling atas.');
+    const choice = await askPin();
+    if (!choice) return;
+    await setPost(ctx.data.post.id, { pinned: true, until: choice.until });
+    toast('Disematkan di paling atas.');
+    await ctx.reload();
+  },
+  async lepas(ctx) {
+    await setPost(ctx.data.post.id, { pinned: false });
+    toast('Sematan dilepas.');
     await ctx.reload();
   },
   async komentar(ctx) {
@@ -137,6 +152,7 @@ const MORE = {
     toast(post.comments_open ? 'Komentar ditutup.' : 'Komentar dibuka.');
     await ctx.reload();
   },
+  cetak: (ctx) => printPost(ctx.data.post),
   hapus: remove,
 };
 
@@ -149,17 +165,25 @@ async function remove(ctx) {
   ctx.go('/informasi');
 }
 
+/** Semua yang pernah terjadi pada tulisan ini, dengan nama orangnya */
+function history(p, live) {
+  const decision = live && lastDecision(p.flow);
+  return html`<p class="stamps" style="margin-top:2.2rem"><span>${POST_CATEGORY[p.category]}, ${live ? `tampil ${dateTime(p.published_at)}` : `ditulis ${dateTime(p.created_at)}`}</span>
+    ${decision && decision.id !== p.author.id && html`<span>Disetujui ${signed(decision)}</span>`}${p.edited_by ? html`<span>Diubah ${signed(p.edited_by)}</span>` : p.edited_at && html`<span>Diubah ${dateTime(p.edited_at)}</span>`}
+    ${p.pinned && html`<span>${pinText(p)}${p.pinned_by && ` oleh ${signed(p.pinned_by)}`}</span>`}${!p.comments_open && p.closed_by && html`<span>Komentar ditutup ${signed(p.closed_by)}</span>`}</p>`;
+}
+
 function verdict(p, mine) {
-  if (p.status === 'rejected') return notice(html`<b>Ditolak HR.</b> ${p.decision_note}${mine && ' Perbaiki lewat tombol Ubah, lalu kirim lagi.'}`, { tone: 'bad', name: 'x-circle' });
-  return notice(html`${pill(POST_STATUS.pending.label, 'tunggu')} ${mine ? 'Tulisan ini baru terlihat oleh Anda dan HR.' : 'Belum terlihat karyawan lain. Periksa isinya, lalu setujui atau tolak.'}`, { name: 'clock' });
+  if (p.status === 'rejected') return notice(html`<b>Ditolak ${signed(lastDecision(p.flow))}.</b> ${p.decision_note}${mine && ' Perbaiki lewat tombol Ubah, lalu kirim lagi.'}`, { tone: 'bad', name: 'x-circle' });
+  return notice(html`${pill(POST_STATUS.pending.label, 'tunggu')} ${mine ? 'Tulisan ini baru terlihat oleh Anda, HR, dan yang menyetujui.' : p.can_decide ? 'Belum terlihat karyawan lain. Periksa isinya, lalu setujui atau tolak.' : `Menunggu ${p.waiting.length ? awaited(p) : 'tahap yang belum ada orangnya'}.`}`, { name: 'clock' });
 }
 
 const comments = (p, state, parts) => html`<section class="section"><div class="section-head"><h2>Komentar${p.thread.length > 0 && ` (${p.thread.length})`}</h2></div>
-  ${p.thread.length > 0 && html`<ul class="thread">${p.thread.map((c) => html`<li>${avatar(c.author.full_name)}<div><b>${c.author.full_name}</b> <small>${unitOf(c.author)}, ${ago(c.created_at)}</small>${c.body && html`<p>${withLinks(c.body)}</p>`}${fileView(c.files)}</div>
+  ${p.thread.length > 0 && html`<ul class="thread">${p.thread.map((c) => html`<li>${avatar(c.author.full_name)}<div><b>${c.author.full_name}</b> <small title="${dateTime(c.created_at)}">${unitOf(c.author)}, ${ago(c.created_at)}</small>${c.body && html`<p>${withLinks(c.body)}</p>`}${fileView(c.files)}</div>
     ${(isAdmin() || c.author.id === app.me.id) && html`<button type="button" class="icon-btn" data-do="hapusKomentar" data-id="${c.id}" aria-label="Hapus Komentar ${c.author.full_name}">${icon('trash')}</button>`}</li>`)}</ul>`}
   ${p.comments_open ? html`<form class="reply" data-do="komentar" novalidate><textarea class="input" name="body" maxlength="1000" aria-label="Tulis Komentar" placeholder="${p.thread.length ? 'Tulis komentar' : 'Jadilah yang pertama berkomentar'}" data-input="draf">${state.draft ?? ''}</textarea>${parts.replyFiles}
     <div class="reply-foot"><label class="btn btn-quiet">${icon('paperclip')}Foto Atau PDF${fileInput}</label><button class="btn">Kirim Komentar</button></div></form>`
-    : html`<p class="muted" style="margin-top:1.6rem">HR menutup komentar untuk informasi ini.</p>`}</section>`;
+    : html`<p class="muted" style="margin-top:1.6rem">Komentar untuk informasi ini ditutup.</p>`}</section>`;
 
 /** Hanya HR: berapa orang yang sudah membaca dan siapa yang belum */
 function readers({ total, read, missing }) {
